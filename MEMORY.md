@@ -1,0 +1,29 @@
+# MEMORY: ShiftManager
+
+Log del perché: decisioni e razionale, scoperte tecniche, vincoli, errori e come sono stati corretti. Voci datate, la più recente in alto. Niente to-do: quelli stanno in `STATUS.md`.
+
+## 2026-12-10: Conferma PRD, bonifica legacy e inizializzazione repository pulito
+- **Decisione:** `PRD.md` confermato formalmente da Stefano. Eseguita la bonifica irreversibile autorizzata con eliminazione definitiva di `Turni.Client/`, `Turni.Server/`, `Turni.Shared/`, `ShiftManager.Tests/`, `ShiftManager.slnx`, `.antigravity/`, `.github/` e del vecchio `.git/`.
+- **Nuova baseline:** Inizializzato un nuovo repository Git pulito sul branch `main` con `.gitignore` aggiornato (React/Vite/TS + `.antigravity/` + `.agents/`) e `AGENTS.md` locale di progetto per garantire la regola di igiene OneDrive (divieto di `node_modules/` e `dist/` permanenti).
+
+## 2026-12-10: Decisioni architetturali e stack da re-interview (/grill-me)
+- **Scopo e fruizione:** Rifondazione integrale con doppio obiettivo: applicazione online reale usabile ovunque (ruoli **Manager** e **Dipendente**) e repository di riferimento lineare e leggibile per corsi, talk e articoli.
+- **Perimetro MVP v1:** Core Planner (anagrafica dipendenti/ruoli, griglia settimanale, vincoli reali: no-overlap, riposo minimo **11 ore** e tetto **48 ore** settimanali ex D.Lgs. 66/2003) + Self-Service multi-ruolo (auth Manager/Dipendente, RLS, ferie/indisponibilità, cambio turno atomico con approvazione). Esclusi esplicitamente SignalR/real-time, export/reportistica, AI scheduling, multi-tenancy e app mobile nativa.
+- **Architettura e Stack (ispirato a Flussio, target Cloud):** Eliminati Blazor WASM, SignalR e la struttura a 3 progetti (`Client/Server/Shared`). Adottato **Frontend React + TypeScript (Vite)** su **Vercel** collegato via HTTPS a **Supabase Cloud (piano gratuito)** (PostgreSQL + Auth + RLS + RPC transazionali ACID `FOR UPDATE`) al posto di Hetzner per massima replicabilità didattica, con schema SQL e seed versionati nel repo e regola di igiene OneDrive (niente `node_modules/`/`dist/` permanenti).
+- **Strategia Git e bonifica legacy:** Abbandono completo della vecchia storia e creazione di un nuovo repository Git pulito da zero, con eliminazione diretta di `Turni.*`, `ShiftManager.Tests` e `.git/` senza archivio di backup (da eseguire solo dopo conferma di `PRD.md` e approvazione esplicita del piano di reversibilità).
+
+## 2026-12-10: Riattivazione in Fase PRD per riprogettazione integrale
+- **Decisione:** Progetto riattivato come cantiere attivo (slot WIP 2/2 insieme a `SottoCopertura`) per un rifacimento/refactoring completo.
+- **Approccio:** Mettere in discussione da zero struttura, stack tecnologico (legacy Blazor WASM + SignalR) e architettura per allineare il progetto allo standard `cipo-dev`. Nessuna riga di codice prima della conferma esplicita del `PRD.md`.
+
+## 2026-12-10: Pulizia artefatti locali e cache su OneDrive
+- **Intervento:** Rimossi `Turni.Client/{bin,obj}`, `Turni.Server/{bin,obj}`, `Turni.Shared/{bin,obj}`, `ShiftManager.Tests/{bin,obj}`, `.vs/`, `Turni.Server/logs/`, i file `*.user` e `.antigravity_legacy/` (`4.473` file, `~388,11 MB`).
+- **Razionale:** Alleggerire OneDrive su progetto in pausa eliminando artefatti di compilazione .NET, log e il vecchio archivio `.antigravity_legacy/` non tracciato, preservando `Turni.Client/wwwroot/lib/bootstrap/dist/`, `.antigravity/` e `.github/workflows/`.
+
+## 2026-10-19: Congelamento in pausa per rispetto WIP limit
+
+Progetto posto in pausa senza task aperti per concentrare lo sviluppo sui progetti prioritari (Martini ERP e Spiritbane). Ripresa da valutare solo al completamento dei deliverable attivi.
+
+## 2026-10-19: Transizione al modello operativo unificato
+
+Archiviata la vecchia configurazione multi-agente in '.antigravity_legacy/'. Adottato il flusso operativo lineare standard con tracciamento centralizzato STATUS/MEMORY.
