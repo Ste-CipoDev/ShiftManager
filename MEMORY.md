@@ -2,6 +2,17 @@
 
 Log del perché: decisioni e razionale, scoperte tecniche, vincoli, errori e come sono stati corretti. Voci datate, la più recente in alto. Niente to-do: quelli stanno in `STATUS.md`.
 
+## 2026-12-11: PRD v2, migrazione DB produzione (0 warning SQL) e verifiche live 10/10
+- **Provisioning Supabase Cloud:** Messo in pausa `LinkedInScraper` (`eryppwpzojmdyftifmqp`) per liberare lo slot free tier e creato `ShiftManager` (`xjrtrwokycmqjquvlwmo`, `eu-central-1`, PostgreSQL 17.12, `https://xjrtrwokycmqjquvlwmo.supabase.co`).
+- **Evoluzione modello dominio (v2 + v2.1):**
+  - Aggiunti `departments` e `operational_roles` gestiti dal Manager; `shifts.role_label` reso opzionale per turni generici.
+  - Doppia soglia su `profiles`: `contract_weekly_hours` (indicatore contratto/straordinari) + `max_weekly_hours` (limite rigido DB fino a `48h`), più `min_rest_hours >= 11h`.
+  - Onboarding sicuro con `is_active = false` di default su auto-registrazione (`private.is_active_user()` blocca l'accesso ai dati finché un Manager non abilita l'account).
+  - Permessi orari (`start_time`/`end_time` `TIME` opzionali su `kind = 'permesso'` single-day), blocco richieste duplicate/sovrapposte (`UNAVAILABILITY_OVERLAP`) e `review_note` obbligatoria su ogni rifiuto.
+  - Flusso cambi turno a 2 step (`pending_colleague` → `respond_to_shift_swap` → `pending_manager` → `review_shift_swap`) + bacheca cessioni aperte (`open` → `claim_open_shift_swap`) e RPC Manager `deactivate_employee` (conserva storico passato, rimuove turni futuri) e `copy_previous_week_shifts`.
+- **Azzeramento warning Advisors (lint `0014`, `0001`, `0029`):** Spostata `btree_gist` in `extensions`; aggiunti indici sulle FK; sostituita la vecchia funzione `get_team_directory()` con tabella read-only `public.team_directory` sincronizzata da `private.sync_team_directory()` (senza esporre email né soglie); convertite `respond_to_shift_swap` e `claim_open_shift_swap` a `SECURITY INVOKER` protette da RLS + trigger `private.guard_swap_update()`.
+- **Verifiche live:** `seed.sql` caricato (`3` reparti, `4` ruoli, `5` profili, `13` turni, `2` assenze, `3` richieste cambio); `verify.sql` superato **10/10** in transazione rollback; `get_advisors` riporta **0 warning SQL** e **0 FK non indicizzate** (resta solo `auth_leaked_password_protection` da abilitare manualmente in Dashboard Auth).
+
 ## 2026-12-11: Progettazione database PostgreSQL (vincoli nativi, RLS, RPC ACID)
 - **Modello dati snello (4 tabelle):** Unificata anagrafica utenti/dipendenti in `public.profiles` (collegata 1:1 a `auth.users` via trigger `private.handle_new_user()` che forza `app_role = 'employee'` ignorando eventuali claim modificabili in `user_metadata`), affiancata da `shifts`, `unavailabilities` (`DATE` pure) e `shift_swap_requests`.
 - **Vincoli di dominio nativi e scambi 1:1 atomici:** L'exclusion constraint GIST `shifts_no_overlap_excl` e il constraint trigger `trg_validate_shift_rules` (riposo minimo `11h`, tetto `48h` settimanali ISO in `Europe/Rome`, blocco su indisponibilità approvate) sono `DEFERRABLE INITIALLY DEFERRED`. In questo modo uno scambio 1:1 su turni sovrapposti eseguito con un singolo `UPDATE` dentro `public.review_shift_swap` non genera falsi positivi intermedi e viene validato atomicamente al `SET CONSTRAINTS ALL IMMEDIATE;`.
