@@ -1,0 +1,610 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Copy, Plus } from 'lucide-react';
+import {
+  addDaysIso,
+  computeEmployeeWeekHours,
+  formatHours,
+  formatIsoDateShort,
+  formatIsoDayShort,
+  formatRomeDateKey,
+  formatRomeTime,
+  getIsoWeekMonday,
+  getWeekDays,
+} from '../lib/dates';
+import {
+  copyPreviousWeekShifts,
+  createShift,
+  deleteShift,
+  listShiftsForWeek,
+  updateShift,
+} from '../services/shifts';
+import {
+  listAllProfilesForManager,
+  listDepartments,
+  listOperationalRoles,
+} from '../services/team';
+import { listApprovedUnavailabilitiesForWeek } from '../services/unavailabilities';
+import type {
+  CopyWeekResult,
+  Department,
+  OperationalRole,
+  Profile,
+  Shift,
+  Unavailability,
+} from '../types/domain';
+import { ShiftModal, type ShiftFormSubmitPayload } from '../components/ShiftModal';
+import {
+  AlertBanner,
+  Badge,
+  ConfirmDialog,
+  EmptyState,
+  LoadingSkeleton,
+  Modal,
+} from '../components/ui';
+
+export function ManagerPlannerView({
+  currentUserId,
+  refreshToken,
+  onMutated,
+}: {
+  currentUserId: string;
+  refreshToken: number;
+  onMutated: () => void;
+}) {
+  const todayIso = formatRomeDateKey(new Date());
+  const [weekMonday, setWeekMonday] = useState(() => getIsoWeekMonday(todayIso));
+  const [mobileDayIso, setMobileDayIso] = useState(todayIso);
+  const [selectedDeptId, setSelectedDeptId] = useState<string>('all');
+
+  const [profiles, setProfiles] = useState<readonly Profile[]>([]);
+  const [departments, setDepartments] = useState<readonly Department[]>([]);
+  const [roles, setRoles] = useState<readonly OperationalRole[]>([]);
+  const [shifts, setShifts] = useState<readonly Shift[]>([]);
+  const [unavailabilities, setUnavailabilities] = useState<readonly Unavailability[]>([]);
+
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ tone: 'ok' | 'warn' | 'danger'; text: string } | null>(
+    null,
+  );
+
+  // Modale turno
+  const [shiftModalOpen, setShiftModalOpen] = useState(false);
+  const [editingShift, setEditingShift] = useState<Shift | null>(null);
+  const [modalEmpId, setModalEmpId] = useState('');
+  const [modalDateIso, setModalDateIso] = useState(todayIso);
+  const [modalBusy, setModalBusy] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
+
+  // Copia settimana precedente
+  const [copyConfirmOpen, setCopyConfirmOpen] = useState(false);
+  const [copyBusy, setCopyBusy] = useState(false);
+  const [copyReport, setCopyReport] = useState<CopyWeekResult | null>(null);
+
+  const mountedRef = useRef(true);
+  const fetchControllerRef = useRef<AbortController | null>(null);
+
+  const weekDays = getWeekDays(weekMonday);
+  const weekSunday = weekDays[6] ?? addDaysIso(weekMonday, 6);
+
+  useEffect(() => {
+    if (mobileDayIso < weekMonday || mobileDayIso > weekSunday) {
+      setMobileDayIso(weekMonday);
+    }
+  }, [weekMonday, weekSunday, mobileDayIso]);
+
+  const loadData = useCallback(async () => {
+    fetchControllerRef.current?.abort();
+    const controller = new AbortController();
+    fetchControllerRef.current = controller;
+
+    setLoading(true);
+    setLoadError(null);
+
+    const [profRes, deptRes, roleRes, shiftRes, unavailRes] = await Promise.all([
+      listAllProfilesForManager(controller.signal),
+      listDepartments(controller.signal),
+      listOperationalRoles(controller.signal),
+      listShiftsForWeek(weekMonday, controller.signal),
+      listApprovedUnavailabilitiesForWeek(weekMonday, weekSunday, controller.signal),
+    ]);
+
+    if (!mountedRef.current || controller.signal.aborted) {
+      return;
+    }
+
+    const firstFailure = [profRes, deptRes, roleRes, shiftRes, unavailRes].find((r) => !r.ok);
+    if (firstFailure && !firstFailure.ok) {
+      if (firstFailure.error.code !== 'ABORTED') {
+        setLoadError(firstFailure.error.message);
+      }
+      setLoading(false);
+      return;
+    }
+
+    if (profRes.ok) setProfiles(profRes.value);
+    if (deptRes.ok) setDepartments(deptRes.value);
+    if (roleRes.ok) setRoles(roleRes.value);
+    if (shiftRes.ok) setShifts(shiftRes.value);
+    if (unavailRes.ok) setUnavailabilities(unavailRes.value);
+    setLoading(false);
+  }, [weekMonday, weekSunday]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void loadData();
+    return () => {
+      mountedRef.current = false;
+      fetchControllerRef.current?.abort();
+    };
+  }, [loadData, refreshToken]);
+
+  const activeEmployees = profiles.filter((p) => {
+    if (!p.isActive) return false;
+    if (selectedDeptId !== 'all' && p.departmentId !== selectedDeptId) return false;
+    return true;
+  });
+
+  const deptMap = new Map(departments.map((d) => [d.id, d.name]));
+
+  const openCreateModal = (employeeId: string, dateIso: string) => {
+    setEditingShift(null);
+    setModalEmpId(employeeId);
+    setModalDateIso(dateIso);
+    setModalError(null);
+    setShiftModalOpen(true);
+  };
+
+  const openEditModal = (shift: Shift) => {
+    setEditingShift(shift);
+    setModalEmpId(shift.employeeId);
+    setModalDateIso(formatRomeDateKey(shift.startsAt));
+    setModalError(null);
+    setShiftModalOpen(true);
+  };
+
+  const handleSaveShift = async (payload: ShiftFormSubmitPayload) => {
+    setModalBusy(true);
+    setModalError(null);
+
+    const res = editingShift
+      ? await updateShift(editingShift.id, payload)
+      : await createShift({ ...payload, createdBy: currentUserId });
+
+    setModalBusy(false);
+
+    if (!res.ok) {
+      setModalError(res.error.message);
+      return;
+    }
+
+    setShiftModalOpen(false);
+    setFeedback({
+      tone: 'ok',
+      text: editingShift ? 'Turno aggiornato correttamente.' : 'Turno assegnato correttamente.',
+    });
+    void loadData();
+    onMutated();
+  };
+
+  const handleDeleteShift = async (shiftId: string) => {
+    setModalBusy(true);
+    setModalError(null);
+    const res = await deleteShift(shiftId);
+    setModalBusy(false);
+
+    if (!res.ok) {
+      setModalError(res.error.message);
+      return;
+    }
+
+    setShiftModalOpen(false);
+    setFeedback({ tone: 'ok', text: 'Turno eliminato.' });
+    void loadData();
+    onMutated();
+  };
+
+  const handleCopyPreviousWeek = async () => {
+    setCopyBusy(true);
+    const deptParam = selectedDeptId === 'all' ? null : selectedDeptId;
+    const res = await copyPreviousWeekShifts(weekMonday, deptParam);
+    setCopyBusy(false);
+    setCopyConfirmOpen(false);
+
+    if (!res.ok) {
+      setFeedback({ tone: 'danger', text: res.error.message });
+      return;
+    }
+
+    setCopyReport(res.value);
+    void loadData();
+    onMutated();
+  };
+
+  const getCellUnavailabilities = (employeeId: string, dayIso: string) =>
+    unavailabilities.filter(
+      (u) => u.employeeId === employeeId && u.startDate <= dayIso && u.endDate >= dayIso,
+    );
+
+  const getCellShifts = (employeeId: string, dayIso: string) =>
+    shifts.filter((s) => s.employeeId === employeeId && formatRomeDateKey(s.startsAt) === dayIso);
+
+  return (
+    <>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Pianificazione settimanale</h1>
+          <p className="page-subtitle tabular">
+            Settimana {formatIsoDateShort(weekMonday)} – {formatIsoDateShort(weekSunday)} (Lunedì–Domenica)
+          </p>
+        </div>
+
+        <div className="toolbar-group">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setCopyConfirmOpen(true)}
+            disabled={loading || activeEmployees.length === 0}
+          >
+            <Copy size={14} aria-hidden="true" />
+            <span>Copia settimana prec.</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => openCreateModal(activeEmployees[0]?.id ?? '', todayIso)}
+            disabled={activeEmployees.length === 0}
+          >
+            <Plus size={15} aria-hidden="true" />
+            <span>Nuovo turno</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="toolbar">
+        <div className="toolbar-group">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setWeekMonday((w) => addDaysIso(w, -7))}
+            aria-label="Settimana precedente"
+          >
+            <ChevronLeft size={15} />
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              const currMonday = getIsoWeekMonday(todayIso);
+              setWeekMonday(currMonday);
+              setMobileDayIso(todayIso);
+            }}
+          >
+            Oggi
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setWeekMonday((w) => addDaysIso(w, 7))}
+            aria-label="Settimana successiva"
+          >
+            <ChevronRight size={15} />
+          </button>
+        </div>
+
+        <div className="toolbar-group">
+          <label className="sr-only" htmlFor="planner-dept-filter">
+            Filtra per reparto
+          </label>
+          <select
+            id="planner-dept-filter"
+            className="select"
+            style={{ width: 'auto', minWidth: 180 }}
+            value={selectedDeptId}
+            onChange={(e) => setSelectedDeptId(e.target.value)}
+          >
+            <option value="all">Tutti i reparti</option>
+            {departments.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {feedback ? (
+        <AlertBanner
+          tone={feedback.tone}
+          message={feedback.text}
+          onDismiss={() => setFeedback(null)}
+        />
+      ) : null}
+
+      {loadError ? <AlertBanner tone="danger" message={loadError} /> : null}
+
+      {loading ? (
+        <LoadingSkeleton rows={4} />
+      ) : activeEmployees.length === 0 ? (
+        <div className="panel">
+          <EmptyState
+            title="Nessun dipendente attivo in questo filtro"
+            description="Attiva almeno un collaboratore nella sezione Team oppure cambia il filtro reparto."
+          />
+        </div>
+      ) : (
+        <>
+          {/* Vista Desktop: Matrice Dipendenti x 7 giorni */}
+          <div className="planner-desktop">
+            <div className="matrix-scroll">
+              <table className="matrix-table">
+                <thead>
+                  <tr>
+                    <th className="matrix-col-employee">Collaboratore / Ore</th>
+                    {weekDays.map((dayIso) => {
+                      const isToday = dayIso === todayIso;
+                      return (
+                        <th key={dayIso}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                            <span style={{ color: isToday ? 'var(--accent)' : undefined }}>
+                              {formatIsoDayShort(dayIso)}
+                            </span>
+                            <span className="tabular">{formatIsoDateShort(dayIso)}</span>
+                          </div>
+                        </th>
+                      );
+                    })}
+                  </tr>
+                </thead>
+                <tbody>
+                  {activeEmployees.map((emp) => {
+                    const weekHours = computeEmployeeWeekHours(shifts, emp.id, weekMonday);
+                    const overContract = weekHours > emp.contractWeeklyHours;
+                    const nearLimit = weekHours >= emp.maxWeeklyHours;
+                    const deptName = emp.departmentId ? deptMap.get(emp.departmentId) : null;
+
+                    return (
+                      <tr key={emp.id}>
+                        <td className="matrix-col-employee">
+                          <div style={{ fontWeight: 600, fontSize: 13 }}>{emp.fullName}</div>
+                          <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
+                            {emp.jobRole}
+                            {deptName ? ` · ${deptName}` : ''}
+                          </div>
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              marginTop: 6,
+                              flexWrap: 'wrap',
+                            }}
+                          >
+                            <span className="mono" style={{ fontSize: 12 }}>
+                              {formatHours(weekHours)} / {formatHours(emp.contractWeeklyHours)}
+                            </span>
+                            {nearLimit ? (
+                              <Badge tone="danger">Max {formatHours(emp.maxWeeklyHours)}</Badge>
+                            ) : overContract ? (
+                              <Badge tone="warn">Extra</Badge>
+                            ) : null}
+                          </div>
+                        </td>
+
+                        {weekDays.map((dayIso) => {
+                          const cellShifts = getCellShifts(emp.id, dayIso);
+                          const cellUnavail = getCellUnavailabilities(emp.id, dayIso);
+                          const isToday = dayIso === todayIso;
+
+                          return (
+                            <td
+                              key={dayIso}
+                              className={`matrix-day-cell ${isToday ? 'today-col' : ''}`}
+                            >
+                              <div className="cell-stack">
+                                {cellUnavail.map((u) => (
+                                  <div key={u.id} className="unavail-pill">
+                                    <div style={{ fontWeight: 600, textTransform: 'capitalize' }}>
+                                      {u.kind}
+                                    </div>
+                                    {u.startTime && u.endTime ? (
+                                      <div className="mono">
+                                        {u.startTime}–{u.endTime}
+                                      </div>
+                                    ) : (
+                                      <div>Tutto il giorno</div>
+                                    )}
+                                  </div>
+                                ))}
+
+                                {cellShifts.map((s) => (
+                                  <button
+                                    key={s.id}
+                                    type="button"
+                                    className="shift-pill"
+                                    onClick={() => openEditModal(s)}
+                                  >
+                                    <span className="shift-pill-time">
+                                      {formatRomeTime(s.startsAt)}–{formatRomeTime(s.endsAt)}
+                                    </span>
+                                    <span className="shift-pill-role">
+                                      {s.roleLabel ?? 'Generico'}
+                                    </span>
+                                  </button>
+                                ))}
+
+                                <button
+                                  type="button"
+                                  className="cell-add-btn"
+                                  onClick={() => openCreateModal(emp.id, dayIso)}
+                                  aria-label={`Aggiungi turno per ${emp.fullName} il ${dayIso}`}
+                                >
+                                  <Plus size={12} aria-hidden="true" />
+                                  <span>Aggiungi</span>
+                                </button>
+                              </div>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Vista Mobile: Selettore giorno + Agenda giornaliera */}
+          <div className="planner-mobile">
+            <div className="day-strip" role="tablist" aria-label="Giorni della settimana">
+              {weekDays.map((dayIso) => {
+                const active = dayIso === mobileDayIso;
+                const dayNum = dayIso.slice(8, 10);
+                return (
+                  <button
+                    key={dayIso}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className={`day-strip-btn ${active ? 'active' : ''}`}
+                    onClick={() => setMobileDayIso(dayIso)}
+                  >
+                    <span>{formatIsoDayShort(dayIso)}</span>
+                    <span className="day-strip-num">{dayNum}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="list-stack">
+              {activeEmployees.map((emp) => {
+                const dayShifts = getCellShifts(emp.id, mobileDayIso);
+                const dayUnavail = getCellUnavailabilities(emp.id, mobileDayIso);
+                const weekHours = computeEmployeeWeekHours(shifts, emp.id, weekMonday);
+
+                return (
+                  <div key={emp.id} className="item-card">
+                    <div className="item-card-row">
+                      <div>
+                        <div style={{ fontWeight: 600 }}>{emp.fullName}</div>
+                        <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                          {emp.jobRole} ·{' '}
+                          <span className="mono">
+                            {formatHours(weekHours)} / {formatHours(emp.contractWeeklyHours)}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => openCreateModal(emp.id, mobileDayIso)}
+                      >
+                        <Plus size={14} aria-hidden="true" />
+                        <span>Turno</span>
+                      </button>
+                    </div>
+
+                    {dayUnavail.map((u) => (
+                      <div key={u.id} className="unavail-pill">
+                        <strong style={{ textTransform: 'capitalize' }}>{u.kind}</strong>
+                        {u.startTime && u.endTime
+                          ? ` (${u.startTime}–${u.endTime})`
+                          : ' (Giornata intera)'}
+                      </div>
+                    ))}
+
+                    {dayShifts.length === 0 && dayUnavail.length === 0 ? (
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                        Nessun turno assegnato in questa giornata.
+                      </div>
+                    ) : (
+                      dayShifts.map((s) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          className="shift-pill"
+                          onClick={() => openEditModal(s)}
+                        >
+                          <span className="shift-pill-time">
+                            {formatRomeTime(s.startsAt)}–{formatRomeTime(s.endsAt)}
+                          </span>
+                          <span className="shift-pill-role">{s.roleLabel ?? 'Turno generico'}</span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
+
+      <ShiftModal
+        isOpen={shiftModalOpen}
+        editingShift={editingShift}
+        initialEmployeeId={modalEmpId}
+        initialDateIso={modalDateIso}
+        employees={profiles}
+        roles={roles}
+        busy={modalBusy}
+        errorMessage={modalError}
+        onClose={() => setShiftModalOpen(false)}
+        onSubmit={(payload) => void handleSaveShift(payload)}
+        onDelete={(id) => void handleDeleteShift(id)}
+      />
+
+      <ConfirmDialog
+        isOpen={copyConfirmOpen}
+        title="Copia turni dalla settimana precedente"
+        message={`Copiare i turni della settimana precedente nella settimana dal ${formatIsoDateShort(weekMonday)}? Eventuali turni in conflitto con ferie, riposo minimo o limite ore saranno saltati automaticamente.`}
+        confirmLabel="Copia turni"
+        busy={copyBusy}
+        onCancel={() => setCopyConfirmOpen(false)}
+        onConfirm={() => void handleCopyPreviousWeek()}
+      />
+
+      <Modal
+        isOpen={copyReport !== null}
+        title="Riepilogo copia settimana"
+        onClose={() => setCopyReport(null)}
+        footer={
+          <button type="button" className="btn btn-primary" onClick={() => setCopyReport(null)}>
+            Chiudi
+          </button>
+        }
+      >
+        {copyReport ? (
+          <div className="form-stack">
+            <AlertBanner
+              tone={copyReport.skippedCount > 0 ? 'warn' : 'ok'}
+              message={`Turni copiati: ${copyReport.copiedCount}. Turni saltati per vincoli DB: ${copyReport.skippedCount}.`}
+            />
+            {copyReport.skipped.length > 0 ? (
+              <div className="list-stack">
+                {copyReport.skipped.map((item, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      padding: 10,
+                      borderRadius: 'var(--radius-md)',
+                      border: '1px solid var(--border-subtle)',
+                      backgroundColor: 'var(--bg-elevated)',
+                      fontSize: 12,
+                    }}
+                  >
+                    <div style={{ fontWeight: 600 }}>
+                      {item.employeeName} · {formatIsoDateShort(formatRomeDateKey(item.startsAt))}{' '}
+                      {formatRomeTime(item.startsAt)}
+                    </div>
+                    <div style={{ color: 'var(--text-secondary)', marginTop: 2 }}>{item.reason}</div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </Modal>
+    </>
+  );
+}

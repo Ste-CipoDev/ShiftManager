@@ -2,6 +2,11 @@
 
 Log del perché: decisioni e razionale, scoperte tecniche, vincoli, errori e come sono stati corretti. Voci datate, la più recente in alto. Niente to-do: quelli stanno in `STATUS.md`.
 
+## 2026-12-11: Frontend web/ (Obsidian Ops), documentazione e push su GitHub
+- **Frontend `cipo-dev` (`web/`):** Realizzata l'applicazione completa React 19 + TypeScript (`strict`, `noUncheckedIndexedAccess`, zero `any`, zero `as T` su I/O) + Vite + `@supabase/supabase-js` + `lucide-react` con Design System scuro `Obsidian Ops` (`web/src/index.css`). Implementati validatori runtime (`validation.ts`), `Result<T, AppError>`, mapper errori DB (`errors.ts`), timeout/cancellazione (`fetchWithTimeout` 15s + `AbortSignal`), refresh su `visibilitychange` + pull-to-refresh mobile, viste distinte Manager (matrice desktop + agenda mobile, copia settimana, revisione con nota obbligatoria, gestione team/reparti/ruoli/attivazione/disattivazione) e Dipendente (home mobile-first, team sola lettura, assenze/permessi orari, cambi turno 2-step + bacheca `open`), più `vercel.json` con CSP e header HTTP di sicurezza.
+- **Igiene OneDrive & Verifiche:** Creato `scripts/verify-web.ps1` che esegue `npm ci`, `tsc --noEmit` (0 errori), `vitest run` (3 file, 13/13 test superati) e `vite build` (`2.96s`) in `%TEMP%`, verificando `web/node_modules=False` e `web/dist=False`.
+- **Documentazione & Remote:** Creati `README.md` (guida <10 min, credenziali demo, nota normativa D.Lgs. 66/2003, setup Vercel) e `docs/ARCHITECTURE.md`; collegato `origin` a `https://github.com/Ste-CipoDev/ShiftManager.git` e aggiornato `main` con push autorizzato.
+
 ## 2026-12-11: PRD v2, migrazione DB produzione (0 warning SQL) e verifiche live 10/10
 - **Provisioning Supabase Cloud:** Messo in pausa `LinkedInScraper` (`eryppwpzojmdyftifmqp`) per liberare lo slot free tier e creato `ShiftManager` (`xjrtrwokycmqjquvlwmo`, `eu-central-1`, PostgreSQL 17.12, `https://xjrtrwokycmqjquvlwmo.supabase.co`).
 - **Evoluzione modello dominio (v2 + v2.1):**
