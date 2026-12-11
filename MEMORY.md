@@ -2,6 +2,11 @@
 
 Log del perché: decisioni e razionale, scoperte tecniche, vincoli, errori e come sono stati corretti. Voci datate, la più recente in alto. Niente to-do: quelli stanno in `STATUS.md`.
 
+## 2026-12-11: Progettazione database PostgreSQL (vincoli nativi, RLS, RPC ACID)
+- **Modello dati snello (4 tabelle):** Unificata anagrafica utenti/dipendenti in `public.profiles` (collegata 1:1 a `auth.users` via trigger `private.handle_new_user()` che forza `app_role = 'employee'` ignorando eventuali claim modificabili in `user_metadata`), affiancata da `shifts`, `unavailabilities` (`DATE` pure) e `shift_swap_requests`.
+- **Vincoli di dominio nativi e scambi 1:1 atomici:** L'exclusion constraint GIST `shifts_no_overlap_excl` e il constraint trigger `trg_validate_shift_rules` (riposo minimo `11h`, tetto `48h` settimanali ISO in `Europe/Rome`, blocco su indisponibilità approvate) sono `DEFERRABLE INITIALLY DEFERRED`. In questo modo uno scambio 1:1 su turni sovrapposti eseguito con un singolo `UPDATE` dentro `public.review_shift_swap` non genera falsi positivi intermedi e viene validato atomicamente al `SET CONSTRAINTS ALL IMMEDIATE;`.
+- **Sicurezza e concorrenza:** Helper `private.is_manager()` isolato nello schema `private` (non esposto da PostgREST) con `SET search_path = ''`; tutte le policy RLS usano `TO authenticated` e `(select auth.uid())`; le RPC `review_shift_swap` e `review_unavailability` sono `SECURITY INVOKER` e acquisiscono lock su `profiles` e `shifts` in ordine deterministico di UUID (`ORDER BY id FOR UPDATE`) per prevenire deadlock.
+
 ## 2026-12-10: Conferma PRD, bonifica legacy e inizializzazione repository pulito
 - **Decisione:** `PRD.md` confermato formalmente da Stefano. Eseguita la bonifica irreversibile autorizzata con eliminazione definitiva di `Turni.Client/`, `Turni.Server/`, `Turni.Shared/`, `ShiftManager.Tests/`, `ShiftManager.slnx`, `.antigravity/`, `.github/` e del vecchio `.git/`.
 - **Nuova baseline:** Inizializzato un nuovo repository Git pulito sul branch `main` con `.gitignore` aggiornato (React/Vite/TS + `.antigravity/` + `.agents/`) e `AGENTS.md` locale di progetto per garantire la regola di igiene OneDrive (divieto di `node_modules/` e `dist/` permanenti).
