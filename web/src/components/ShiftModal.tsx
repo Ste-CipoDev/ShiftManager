@@ -1,11 +1,14 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { AlertCircle, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import {
   SHIFT_PRESETS,
   computeShiftBoundsIso,
+  formatHours,
   formatRomeDateKey,
   formatRomeTime,
 } from '../lib/dates';
-import type { OperationalRole, Profile, Shift } from '../types/domain';
+import { evaluateShiftDraft } from '../lib/shiftChecks';
+import type { OperationalRole, Profile, Shift, Unavailability } from '../types/domain';
 import { AlertBanner, Modal } from './ui';
 
 export interface ShiftFormSubmitPayload {
@@ -21,8 +24,11 @@ export function ShiftModal({
   editingShift,
   initialEmployeeId,
   initialDateIso,
+  weekMonday,
   employees,
   roles,
+  shifts,
+  approvedUnavailabilities,
   busy,
   errorMessage,
   onClose,
@@ -33,8 +39,11 @@ export function ShiftModal({
   editingShift: Shift | null;
   initialEmployeeId: string;
   initialDateIso: string;
+  weekMonday: string;
   employees: readonly Profile[];
   roles: readonly OperationalRole[];
+  shifts: readonly Shift[];
+  approvedUnavailabilities: readonly Unavailability[];
   busy: boolean;
   errorMessage: string | null;
   onClose: () => void;
@@ -76,6 +85,53 @@ export function ShiftModal({
   }, [isOpen, editingShift, initialEmployeeId, initialDateIso]);
 
   const crossesMidnight = startTime.length > 0 && endTime.length > 0 && endTime <= startTime;
+
+  const selectedEmployee = useMemo(
+    () => employees.find((emp) => emp.id === employeeId),
+    [employees, employeeId],
+  );
+
+  const evaluation = useMemo(
+    () =>
+      evaluateShiftDraft({
+        employee: selectedEmployee,
+        dateIso,
+        startTime,
+        endTime,
+        editingShiftId: editingShift?.id ?? null,
+        shifts,
+        approvedUnavailabilities,
+        loadedWeekMonday: weekMonday,
+      }),
+    [
+      selectedEmployee,
+      dateIso,
+      startTime,
+      endTime,
+      editingShift,
+      shifts,
+      approvedUnavailabilities,
+      weekMonday,
+    ],
+  );
+
+  const PreviewIcon =
+    evaluation.severity === 'ok'
+      ? CheckCircle2
+      : evaluation.severity === 'warn'
+        ? AlertTriangle
+        : evaluation.severity === 'danger'
+          ? AlertCircle
+          : Info;
+
+  const previewTitle =
+    evaluation.severity === 'ok'
+      ? 'Vincoli soddisfatti'
+      : evaluation.severity === 'warn'
+        ? 'Attenzione ore contrattuali'
+        : evaluation.severity === 'danger'
+          ? 'Conflitto rilevato'
+          : 'Anteprima turno';
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -251,6 +307,37 @@ export function ShiftModal({
             nella settimana della data di inizio.
           </div>
         ) : null}
+
+        <div className={`alert alert-${evaluation.severity} shift-preview-box`} aria-live="polite">
+          <div className="shift-preview-body">
+            <div className="shift-preview-header">
+              <div className="shift-preview-title-wrap">
+                <PreviewIcon size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
+                <span className="shift-preview-title">{previewTitle}</span>
+              </div>
+              {evaluation.draftDurationHours > 0 ? (
+                <span className="shift-preview-metrics mono tabular">
+                  {formatHours(evaluation.draftDurationHours)}
+                  {evaluation.inLoadedWeek
+                    ? ` · ${formatHours(evaluation.currentWeekHours)} → ${formatHours(evaluation.projectedWeekHours)} / ${formatHours(evaluation.contractWeeklyHours)} (max ${formatHours(evaluation.maxWeeklyHours)})`
+                    : ''}
+                </span>
+              ) : null}
+            </div>
+
+            {evaluation.issues.length > 0 ? (
+              <ul className="shift-preview-list">
+                {evaluation.issues.map((issue, idx) => (
+                  <li key={`${issue.code}-${idx}`}>{issue.message}</li>
+                ))}
+              </ul>
+            ) : (
+              <div className="shift-preview-ok-note">
+                Nessuna sovrapposizione, riposo rispettato e nessuna assenza in conflitto.
+              </div>
+            )}
+          </div>
+        </div>
 
         <div className="field">
           <label className="field-label" htmlFor="shift-notes">

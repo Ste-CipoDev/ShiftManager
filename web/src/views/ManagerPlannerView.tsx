@@ -86,6 +86,7 @@ export function ManagerPlannerView({
 
   const weekDays = getWeekDays(weekMonday);
   const weekSunday = weekDays[6] ?? addDaysIso(weekMonday, 6);
+  const defaultCreateDate = todayIso >= weekMonday && todayIso <= weekSunday ? todayIso : weekMonday;
 
   useEffect(() => {
     if (mobileDayIso < weekMonday || mobileDayIso > weekSunday) {
@@ -106,7 +107,7 @@ export function ManagerPlannerView({
       listDepartments(controller.signal),
       listOperationalRoles(controller.signal),
       listShiftsForWeek(weekMonday, controller.signal),
-      listApprovedUnavailabilitiesForWeek(weekMonday, weekSunday, controller.signal),
+      listApprovedUnavailabilitiesForWeek(weekMonday, addDaysIso(weekSunday, 1), controller.signal),
     ]);
 
     if (!mountedRef.current || controller.signal.aborted) {
@@ -252,7 +253,7 @@ export function ManagerPlannerView({
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => openCreateModal(activeEmployees[0]?.id ?? '', todayIso)}
+            onClick={() => openCreateModal(activeEmployees[0]?.id ?? '', defaultCreateDate)}
             disabled={activeEmployees.length === 0}
           >
             <Plus size={15} aria-hidden="true" />
@@ -545,8 +546,11 @@ export function ManagerPlannerView({
         editingShift={editingShift}
         initialEmployeeId={modalEmpId}
         initialDateIso={modalDateIso}
+        weekMonday={weekMonday}
         employees={profiles}
         roles={roles}
+        shifts={shifts}
+        approvedUnavailabilities={unavailabilities}
         busy={modalBusy}
         errorMessage={modalError}
         onClose={() => setShiftModalOpen(false)}

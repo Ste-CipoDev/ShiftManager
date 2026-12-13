@@ -649,6 +649,53 @@ button {
   color: #bae6fd;
 }
 
+.shift-preview-box {
+  padding: 10px 12px;
+  font-size: 12px;
+}
+
+.shift-preview-body {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.shift-preview-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.shift-preview-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.shift-preview-metrics {
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.95;
+}
+
+.shift-preview-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  line-height: 1.4;
+}
+
+.shift-preview-ok-note {
+  line-height: 1.4;
+  opacity: 0.92;
+}
+
 /* --- Toolbar & Tabs --- */
 .toolbar {
   display: flex;
