@@ -10,6 +10,11 @@ Registro permanente e append-only delle decisioni, analisi, valutazioni, impleme
 > - **Standard obbligatori:** Rispetto rigoroso di `PRD.md`, `AGENTS.md`, `cipo-dev`, `cipo-method`, `cipo-audit`, igiene OneDrive (`web/node_modules/`, `web/dist/`, `web/dist-ssr/` mai presenti su OneDrive; verifiche in `%TEMP%` tramite `scripts/verify-web.ps1`) e messaggi di commit in **italiano** (Conventional Commits).
 > - **Integrità del registro e dei file locali:** Non cancellare decisioni precedenti e non riscrivere la storia; documentare anche proposte rifiutate, rimandate o bloccate. Preservare intatto `STATUS.md` (modificato localmente dall'utente).
 
+> **Modalità di Esecuzione Attiva: CICLO AUTONOMO CONTINUO**
+> - **Cadenza e isolamento cicli:** Catena di timer one-shot (`schedule`) ≥ 60 minuti dall'avvio del ciclo precedente, con zero sovrapposizioni tra cicli e arresto/pausa immediati su ordine esplicito dell'utente o su escalation Sezione 6.
+> - **Limite tecnico documentato:** Il timer `schedule` è legato alla sessione attiva di Antigravity; in caso di chiusura o riavvio dell'app o del PC il timer non sopravvive al riavvio, ma `AGENT_COUNCIL_LOG.md` conserva timestamp e stato per consentire la ripresa ordinata da `SM-002` (o dal successivo ciclo pianificato).
+> - **Convenzione branching continuo:** Ogni nuovo ciclo `SM-XXX` dirama `feature/SM-XXX-<slug>` dall'ultimo branch del Council completato, mantenendo cumulativi i miglioramenti e `AGENT_COUNCIL_LOG.md` senza eseguire push diretti non revisionati su `main` (per evitare deploy automatici non validati su Vercel).
+
 ---
 
 ## Snapshot Iniziale (Avvio Council)
@@ -68,3 +73,12 @@ Registro permanente e append-only delle decisioni, analisi, valutazioni, impleme
 ## Backlog / Proposte Rimandate
 
 *(Nessuna proposta rimandata, rifiutata o bloccata al momento dell'avvio.)*
+
+---
+
+## Stato Temporale Ciclo Autonomo Continuo
+
+| Ciclo | Avvio | Chiusura | Esito / Stato | Commit |
+|---|---|---|---|---|
+| `SM-001` | `2026-12-13T23:55:34+01:00` | `2026-12-14T00:02:47+01:00` | `COMPLETATO` | `37f0a2b75853e6785d24b3ef91ad6503609d9410` + `e5d1bc1a7e1036b833380b90f7459878df779d8d` |
+| `SM-002` | `2026-12-14T00:55:34+01:00` *(pianificato minimo)* | — | `IN ATTESA FINESTRA 60 MIN` | — |
