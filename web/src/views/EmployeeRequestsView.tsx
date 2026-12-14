@@ -1,7 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
-import { formatIsoDateShort, formatRomeDateKey, formatRomeTime } from '../lib/dates';
-import { listShiftsByIds } from '../services/shifts';
+import {
+  addDaysIso,
+  formatIsoDateShort,
+  formatRomeDateKey,
+  formatRomeTime,
+  getIsoWeekMonday,
+  toRomeIsoTimestamp,
+} from '../lib/dates';
+import { evaluateIncomingSwapForEmployee } from '../lib/swapChecks';
+import { listEmployeeShiftsInRange, listShiftsByIds } from '../services/shifts';
 import {
   cancelShiftSwapRequest,
   claimOpenShiftSwap,
@@ -22,6 +30,7 @@ import type {
   TeamMember,
   Unavailability,
 } from '../types/domain';
+import { IncomingSwapPreviewBox } from '../components/SwapPreviewCard';
 import {
   UnavailabilityModal,
   type UnavailabilityFormPayload,
@@ -29,6 +38,16 @@ import {
 import { AlertBanner, Badge, EmptyState, LoadingSkeleton } from '../components/ui';
 
 type RequestsTab = 'absences' | 'swaps' | 'board';
+
+function buildContiguousWeekMondays(minMonday: string, maxMonday: string): readonly string[] {
+  const weeks: string[] = [];
+  let cursor = minMonday;
+  while (cursor <= maxMonday) {
+    weeks.push(cursor);
+    cursor = addDaysIso(cursor, 7);
+  }
+  return weeks;
+}
 
 export function EmployeeRequestsView({
   profile,
@@ -44,6 +63,8 @@ export function EmployeeRequestsView({
   const [swaps, setSwaps] = useState<readonly ShiftSwapRequest[]>([]);
   const [members, setMembers] = useState<readonly TeamMember[]>([]);
   const [shiftsById, setShiftsById] = useState<ReadonlyMap<string, Shift>>(new Map());
+  const [employeeShifts, setEmployeeShifts] = useState<readonly Shift[]>([]);
+  const [loadedWeekMondays, setLoadedWeekMondays] = useState<readonly string[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -98,12 +119,89 @@ export function EmployeeRequestsView({
       if (!mountedRef.current || controller.signal.aborted) {
         return;
       }
-      if (shiftsRes.ok) {
-        setShiftsById(new Map(shiftsRes.value.map((s) => [s.id, s])));
+      if (!shiftsRes.ok) {
+        if (shiftsRes.error.code !== 'ABORTED') {
+          setErrorMsg(shiftsRes.error.message);
+        }
+        setLoading(false);
+        return;
+      }
+
+      const loadedShiftsMap = new Map(shiftsRes.value.map((s) => [s.id, s]));
+      setShiftsById(loadedShiftsMap);
+
+      const currentMonday = getIsoWeekMonday(formatRomeDateKey(new Date()));
+      const horizonEndIso = addDaysIso(currentMonday, 56);
+      const nowMs = Date.now();
+      const weeksInScope = new Set<string>();
+
+      for (const sw of swapRes.value) {
+        const isRelevant =
+          (sw.status === 'open' && sw.requesterId !== profile.id) ||
+          (sw.targetEmployeeId === profile.id && sw.status === 'pending_colleague');
+        if (!isRelevant) {
+          continue;
+        }
+        const incomingShift = loadedShiftsMap.get(sw.shiftId);
+        if (!incomingShift) {
+          continue;
+        }
+        const incomingStartMs = Date.parse(incomingShift.startsAt);
+        const incomingDateKey = formatRomeDateKey(incomingShift.startsAt);
+        if (
+          !Number.isFinite(incomingStartMs) ||
+          incomingStartMs <= nowMs ||
+          incomingDateKey > horizonEndIso
+        ) {
+          continue;
+        }
+        weeksInScope.add(getIsoWeekMonday(incomingDateKey));
+
+        if (sw.targetShiftId) {
+          const outgoingShift = loadedShiftsMap.get(sw.targetShiftId);
+          if (outgoingShift) {
+            const outgoingStartMs = Date.parse(outgoingShift.startsAt);
+            const outgoingDateKey = formatRomeDateKey(outgoingShift.startsAt);
+            if (
+              Number.isFinite(outgoingStartMs) &&
+              outgoingStartMs > nowMs &&
+              outgoingDateKey <= horizonEndIso
+            ) {
+              weeksInScope.add(getIsoWeekMonday(outgoingDateKey));
+            }
+          }
+        }
+      }
+
+      if (weeksInScope.size > 0) {
+        const sortedWeeks = [...weeksInScope].sort();
+        const minMonday = sortedWeeks[0];
+        const maxMonday = sortedWeeks[sortedWeeks.length - 1];
+        if (minMonday && maxMonday) {
+          const empShiftsRes = await listEmployeeShiftsInRange(
+            profile.id,
+            toRomeIsoTimestamp(addDaysIso(minMonday, -1), '00:00'),
+            toRomeIsoTimestamp(addDaysIso(maxMonday, 8), '00:00'),
+            controller.signal,
+          );
+          if (!mountedRef.current || controller.signal.aborted) {
+            return;
+          }
+          if (empShiftsRes.ok) {
+            setEmployeeShifts(empShiftsRes.value);
+            setLoadedWeekMondays(buildContiguousWeekMondays(minMonday, maxMonday));
+          } else if (empShiftsRes.error.code !== 'ABORTED') {
+            setEmployeeShifts([]);
+            setLoadedWeekMondays([]);
+          }
+        }
+      } else {
+        setEmployeeShifts([]);
+        setLoadedWeekMondays([]);
       }
     }
     setLoading(false);
-  }, []);
+  }, [profile.id]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -207,6 +305,11 @@ export function EmployeeRequestsView({
     void loadData();
     onMutated();
   };
+
+  const approvedUnavailabilities = useMemo(
+    () => unavailabilities.filter((u) => u.status === 'approved'),
+    [unavailabilities],
+  );
 
   const incomingProposals = swaps.filter(
     (sw) => sw.targetEmployeeId === profile.id && sw.status === 'pending_colleague',
@@ -389,44 +492,58 @@ export function EmployeeRequestsView({
                 />
               ) : (
                 <div className="list-stack">
-                  {incomingProposals.map((sw) => (
-                    <div key={sw.id} className="item-card">
-                      <div className="item-card-row">
-                        <div>
-                          <strong>Da: {nameOf(sw.requesterId)}</strong>
-                          <div className="mono" style={{ fontSize: 12, marginTop: 4 }}>
-                            Turno offerto: {formatShiftRef(sw.shiftId)}
-                            {sw.targetShiftId
-                              ? ` ↔ In cambio del tuo: ${formatShiftRef(sw.targetShiftId)}`
-                              : ''}
-                          </div>
-                          {sw.note ? (
-                            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
-                              Nota: {sw.note}
+                  {incomingProposals.map((sw) => {
+                    const preview = evaluateIncomingSwapForEmployee({
+                      employee: profile,
+                      incomingShift: shiftsById.get(sw.shiftId),
+                      outgoingShift: sw.targetShiftId
+                        ? (shiftsById.get(sw.targetShiftId) ?? null)
+                        : null,
+                      employeeShifts,
+                      approvedUnavailabilities,
+                      loadedWeekMondays,
+                    });
+
+                    return (
+                      <div key={sw.id} className="item-card">
+                        <div className="item-card-row">
+                          <div>
+                            <strong>Da: {nameOf(sw.requesterId)}</strong>
+                            <div className="mono" style={{ fontSize: 12, marginTop: 4 }}>
+                              Turno offerto: {formatShiftRef(sw.shiftId)}
+                              {sw.targetShiftId
+                                ? ` ↔ In cambio del tuo: ${formatShiftRef(sw.targetShiftId)}`
+                                : ''}
                             </div>
-                          ) : null}
+                            {sw.note ? (
+                              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
+                                Nota: {sw.note}
+                              </div>
+                            ) : null}
+                          </div>
+                          <div style={{ display: 'flex', gap: 8 }}>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              disabled={actionBusyId === sw.id}
+                              onClick={() => void handleRespondSwap(sw.id, false)}
+                            >
+                              Rifiuta
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={actionBusyId === sw.id}
+                              onClick={() => void handleRespondSwap(sw.id, true)}
+                            >
+                              Accetta proposta
+                            </button>
+                          </div>
                         </div>
-                        <div style={{ display: 'flex', gap: 8 }}>
-                          <button
-                            type="button"
-                            className="btn btn-danger btn-sm"
-                            disabled={actionBusyId === sw.id}
-                            onClick={() => void handleRespondSwap(sw.id, false)}
-                          >
-                            Rifiuta
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-primary btn-sm"
-                            disabled={actionBusyId === sw.id}
-                            onClick={() => void handleRespondSwap(sw.id, true)}
-                          >
-                            Accetta proposta
-                          </button>
-                        </div>
+                        <IncomingSwapPreviewBox evaluation={preview} />
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -500,34 +617,46 @@ export function EmployeeRequestsView({
         </div>
       ) : (
         <div className="list-stack">
-          {openBoard.map((sw) => (
-            <div key={sw.id} className="item-card">
-              <div className="item-card-row">
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <strong>Offerto da: {nameOf(sw.requesterId)}</strong>
-                    <Badge tone="accent">Disponibile</Badge>
-                  </div>
-                  <div className="mono" style={{ fontSize: 12, marginTop: 4 }}>
-                    {formatShiftRef(sw.shiftId)}
-                  </div>
-                  {sw.note ? (
-                    <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
-                      {sw.note}
+          {openBoard.map((sw) => {
+            const preview = evaluateIncomingSwapForEmployee({
+              employee: profile,
+              incomingShift: shiftsById.get(sw.shiftId),
+              outgoingShift: null,
+              employeeShifts,
+              approvedUnavailabilities,
+              loadedWeekMondays,
+            });
+
+            return (
+              <div key={sw.id} className="item-card">
+                <div className="item-card-row">
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <strong>Offerto da: {nameOf(sw.requesterId)}</strong>
+                      <Badge tone="accent">Disponibile</Badge>
                     </div>
-                  ) : null}
+                    <div className="mono" style={{ fontSize: 12, marginTop: 4 }}>
+                      {formatShiftRef(sw.shiftId)}
+                    </div>
+                    {sw.note ? (
+                      <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
+                        {sw.note}
+                      </div>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={actionBusyId === sw.id}
+                    onClick={() => void handleClaimOpenSwap(sw.id)}
+                  >
+                    Mi propongo
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  disabled={actionBusyId === sw.id}
-                  onClick={() => void handleClaimOpenSwap(sw.id)}
-                >
-                  Mi propongo
-                </button>
+                <IncomingSwapPreviewBox evaluation={preview} />
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

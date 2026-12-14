@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeftRight, ChevronLeft, ChevronRight, Clock } from 'lucide-react';
 import {
   addDaysIso,
@@ -40,6 +40,7 @@ export function EmployeeHomeView({
 
   const [weekShifts, setWeekShifts] = useState<readonly Shift[]>([]);
   const [upcomingPool, setUpcomingPool] = useState<readonly Shift[]>([]);
+  const [loadedWeekMondays, setLoadedWeekMondays] = useState<readonly string[]>([]);
   const [colleagues, setColleagues] = useState<readonly TeamMember[]>([]);
   const [unavailabilities, setUnavailabilities] = useState<readonly Unavailability[]>([]);
   const [swaps, setSwaps] = useState<readonly ShiftSwapRequest[]>([]);
@@ -64,10 +65,10 @@ export function EmployeeHomeView({
     setErrorMsg(null);
 
     const nextMonday = addDaysIso(currentMonday, 7);
-    const [weekRes, currRes, nextRes, teamRes, unavailRes, swapRes] = await Promise.all([
-      listShiftsForWeek(weekMonday, controller.signal),
-      listShiftsForWeek(currentMonday, controller.signal),
-      listShiftsForWeek(nextMonday, controller.signal),
+    const distinctWeeks = Array.from(new Set([weekMonday, currentMonday, nextMonday]));
+
+    const [weekResults, teamRes, unavailRes, swapRes] = await Promise.all([
+      Promise.all(distinctWeeks.map((monday) => listShiftsForWeek(monday, controller.signal))),
       listTeamDirectory(controller.signal),
       listUnavailabilities(controller.signal),
       listShiftSwapRequests(controller.signal),
@@ -77,9 +78,7 @@ export function EmployeeHomeView({
       return;
     }
 
-    const firstFailure = [weekRes, currRes, nextRes, teamRes, unavailRes, swapRes].find(
-      (r) => !r.ok,
-    );
+    const firstFailure = [...weekResults, teamRes, unavailRes, swapRes].find((r) => !r.ok);
     if (firstFailure && !firstFailure.ok) {
       if (firstFailure.error.code !== 'ABORTED') {
         setErrorMsg(firstFailure.error.message);
@@ -88,14 +87,25 @@ export function EmployeeHomeView({
       return;
     }
 
-    if (weekRes.ok) setWeekShifts(weekRes.value);
-    if (currRes.ok && nextRes.ok) {
-      const merged = new Map<string, Shift>();
-      for (const s of [...currRes.value, ...nextRes.value]) {
-        merged.set(s.id, s);
+    const shiftsByWeek = new Map<string, readonly Shift[]>();
+    distinctWeeks.forEach((monday, idx) => {
+      const res = weekResults[idx];
+      if (res && res.ok) {
+        shiftsByWeek.set(monday, res.value);
       }
-      setUpcomingPool([...merged.values()]);
+    });
+
+    setWeekShifts(shiftsByWeek.get(weekMonday) ?? []);
+    const mergedUpcoming = new Map<string, Shift>();
+    for (const s of [
+      ...(shiftsByWeek.get(currentMonday) ?? []),
+      ...(shiftsByWeek.get(nextMonday) ?? []),
+    ]) {
+      mergedUpcoming.set(s.id, s);
     }
+    setUpcomingPool([...mergedUpcoming.values()]);
+    setLoadedWeekMondays(distinctWeeks);
+
     if (teamRes.ok) setColleagues(teamRes.value);
     if (unavailRes.ok) setUnavailabilities(unavailRes.value);
     if (swapRes.ok) setSwaps(swapRes.value);
@@ -111,6 +121,22 @@ export function EmployeeHomeView({
       controllerRef.current?.abort();
     };
   }, [loadData, refreshToken]);
+
+  const mergedTeamShifts = useMemo(() => {
+    const map = new Map<string, Shift>();
+    for (const s of upcomingPool) {
+      map.set(s.id, s);
+    }
+    for (const s of weekShifts) {
+      map.set(s.id, s);
+    }
+    return [...map.values()];
+  }, [upcomingPool, weekShifts]);
+
+  const approvedUnavailabilities = useMemo(
+    () => unavailabilities.filter((u) => u.status === 'approved'),
+    [unavailabilities],
+  );
 
   const weekEnd = addDaysIso(weekMonday, 7);
   const myWeekShifts = weekShifts.filter((s) => {
@@ -396,9 +422,11 @@ export function EmployeeHomeView({
       <SwapProposalModal
         isOpen={swapTargetShift !== null}
         shift={swapTargetShift}
-        currentUserId={profile.id}
+        currentUserProfile={profile}
         colleagues={colleagues}
-        teamShifts={upcomingPool}
+        teamShifts={mergedTeamShifts}
+        loadedWeekMondays={loadedWeekMondays}
+        approvedUnavailabilities={approvedUnavailabilities}
         busy={swapBusy}
         errorMessage={swapError}
         onClose={() => setSwapTargetShift(null)}

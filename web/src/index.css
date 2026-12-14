@@ -696,6 +696,17 @@ button {
   opacity: 0.92;
 }
 
+.shift-preview-submetric {
+  font-size: 11px;
+  opacity: 0.92;
+}
+
+.swap-preview-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 /* --- Toolbar & Tabs --- */
 .toolbar {
   display: flex;

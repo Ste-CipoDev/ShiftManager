@@ -60,6 +60,34 @@ export async function listShiftsByIds(
   }
 }
 
+export async function listEmployeeShiftsInRange(
+  employeeId: string,
+  rangeStartIso: string,
+  rangeEndIso: string,
+  signal?: AbortSignal,
+): Promise<Result<readonly Shift[], AppError>> {
+  try {
+    const supabase = getSupabaseClient();
+    let query = supabase
+      .from('shifts')
+      .select('id, employee_id, starts_at, ends_at, role_label, notes, created_by')
+      .eq('employee_id', employeeId)
+      .gte('starts_at', rangeStartIso)
+      .lt('starts_at', rangeEndIso)
+      .order('starts_at', { ascending: true });
+
+    if (signal) {
+      query = query.abortSignal(signal);
+    }
+
+    const { data, error } = await query;
+    if (error) return err(mapUnknownError(error));
+    return decodeArray(data, 'turni dipendente', decodeShift);
+  } catch (error: unknown) {
+    return err(mapUnknownError(error));
+  }
+}
+
 export interface UpsertShiftInput {
   readonly employeeId: string;
   readonly startsAt: string;

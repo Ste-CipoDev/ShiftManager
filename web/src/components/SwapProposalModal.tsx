@@ -1,6 +1,20 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { formatIsoDateShort, formatRomeDateKey, formatRomeTime } from '../lib/dates';
-import type { Shift, TeamMember } from '../types/domain';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Info } from 'lucide-react';
+import {
+  formatHours,
+  formatIsoDateShort,
+  formatRomeDateKey,
+  formatRomeTime,
+  getIsoWeekMonday,
+  shiftDurationHours,
+} from '../lib/dates';
+import { computeWeekHours, roundHours2 } from '../lib/shiftChecks';
+import {
+  evaluateColleagueSwapPreview,
+  evaluateIncomingSwapForEmployee,
+} from '../lib/swapChecks';
+import type { Profile, Shift, TeamMember, Unavailability } from '../types/domain';
+import { ColleagueSwapPreviewBox, IncomingSwapPreviewBox } from './SwapPreviewCard';
 import { AlertBanner, Modal } from './ui';
 
 type SwapMode = 'open' | 'direct_transfer' | 'one_to_one';
@@ -8,9 +22,11 @@ type SwapMode = 'open' | 'direct_transfer' | 'one_to_one';
 export function SwapProposalModal({
   isOpen,
   shift,
-  currentUserId,
+  currentUserProfile,
   colleagues,
   teamShifts,
+  loadedWeekMondays,
+  approvedUnavailabilities,
   busy,
   errorMessage,
   onClose,
@@ -18,9 +34,11 @@ export function SwapProposalModal({
 }: {
   isOpen: boolean;
   shift: Shift | null;
-  currentUserId: string;
+  currentUserProfile: Profile;
   colleagues: readonly TeamMember[];
   teamShifts: readonly Shift[];
+  loadedWeekMondays: readonly string[];
+  approvedUnavailabilities: readonly Unavailability[];
   busy: boolean;
   errorMessage: string | null;
   onClose: () => void;
@@ -31,7 +49,10 @@ export function SwapProposalModal({
     note: string | null;
   }) => void;
 }) {
-  const activeColleagues = colleagues.filter((c) => c.isActive && c.id !== currentUserId);
+  const activeColleagues = useMemo(
+    () => colleagues.filter((c) => c.isActive && c.id !== currentUserProfile.id),
+    [colleagues, currentUserProfile.id],
+  );
 
   const [mode, setMode] = useState<SwapMode>('open');
   const [targetEmployeeId, setTargetEmployeeId] = useState('');
@@ -50,17 +71,77 @@ export function SwapProposalModal({
     setNote('');
   }, [isOpen]);
 
-  const colleagueShifts = teamShifts.filter(
-    (s) => s.employeeId === targetEmployeeId && Date.parse(s.startsAt) > Date.now(),
-  );
+  const colleagueShifts = useMemo(() => {
+    const nowMs = Date.now();
+    return teamShifts
+      .filter((s) => s.employeeId === targetEmployeeId && Date.parse(s.startsAt) > nowMs)
+      .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+  }, [teamShifts, targetEmployeeId]);
 
   useEffect(() => {
-    if (mode === 'one_to_one') {
-      setTargetShiftId(colleagueShifts[0]?.id ?? '');
-    } else {
+    if (mode !== 'one_to_one') {
       setTargetShiftId('');
+      return;
     }
-  }, [mode, targetEmployeeId]);
+    const stillPresent = colleagueShifts.some((s) => s.id === targetShiftId);
+    if (!stillPresent) {
+      setTargetShiftId(colleagueShifts[0]?.id ?? '');
+    }
+  }, [mode, colleagueShifts, targetShiftId]);
+
+  const selectedColleague = useMemo(
+    () => activeColleagues.find((c) => c.id === targetEmployeeId),
+    [activeColleagues, targetEmployeeId],
+  );
+
+  const selectedColleagueShift = useMemo(
+    () => colleagueShifts.find((s) => s.id === targetShiftId),
+    [colleagueShifts, targetShiftId],
+  );
+
+  const myShifts = useMemo(
+    () => teamShifts.filter((s) => s.employeeId === currentUserProfile.id),
+    [teamShifts, currentUserProfile.id],
+  );
+
+  const requesterOneToOneEval = useMemo(() => {
+    if (!shift || mode !== 'one_to_one' || !selectedColleagueShift) {
+      return null;
+    }
+    return evaluateIncomingSwapForEmployee({
+      employee: currentUserProfile,
+      incomingShift: selectedColleagueShift,
+      outgoingShift: shift,
+      employeeShifts: myShifts,
+      approvedUnavailabilities,
+      loadedWeekMondays,
+    });
+  }, [
+    shift,
+    mode,
+    selectedColleagueShift,
+    currentUserProfile,
+    myShifts,
+    approvedUnavailabilities,
+    loadedWeekMondays,
+  ]);
+
+  const colleaguePreview = useMemo(() => {
+    if (!shift || mode === 'open' || !selectedColleague) {
+      return null;
+    }
+    if (mode === 'one_to_one' && !selectedColleagueShift) {
+      return null;
+    }
+    return evaluateColleagueSwapPreview({
+      offeredShift: shift,
+      colleagueId: selectedColleague.id,
+      colleagueName: selectedColleague.fullName,
+      excludedColleagueShiftId: mode === 'one_to_one' ? (selectedColleagueShift?.id ?? null) : null,
+      teamShifts,
+      loadedWeekMondays,
+    });
+  }, [shift, mode, selectedColleague, selectedColleagueShift, teamShifts, loadedWeekMondays]);
 
   if (!shift) {
     return null;
@@ -88,6 +169,14 @@ export function SwapProposalModal({
   };
 
   const shiftDateKey = formatRomeDateKey(shift.startsAt);
+  const offeredHours = shiftDurationHours(shift);
+  const offeredWeekMonday = getIsoWeekMonday(shiftDateKey);
+  const offeredWeekInWindow = loadedWeekMondays.includes(offeredWeekMonday);
+  const requesterWeekBefore = offeredWeekInWindow
+    ? computeWeekHours(myShifts, offeredWeekMonday)
+    : null;
+  const requesterWeekAfter =
+    requesterWeekBefore !== null ? roundHours2(Math.max(0, requesterWeekBefore - offeredHours)) : null;
 
   return (
     <Modal
@@ -210,6 +299,48 @@ export function SwapProposalModal({
                 ))}
               </select>
             )}
+          </div>
+        ) : null}
+
+        {mode === 'direct_transfer' && selectedColleague && colleaguePreview ? (
+          <div className="swap-preview-stack">
+            <div className="alert alert-info shift-preview-box" aria-live="polite">
+              <div className="shift-preview-body">
+                <div className="shift-preview-header">
+                  <div className="shift-preview-title-wrap">
+                    <Info size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
+                    <span className="shift-preview-title">Impatto sulle tue ore cedute</span>
+                  </div>
+                  <span className="shift-preview-metrics mono tabular">
+                    {requesterWeekBefore !== null && requesterWeekAfter !== null
+                      ? `${formatHours(requesterWeekBefore)} → ${formatHours(requesterWeekAfter)} (-${formatHours(offeredHours)})`
+                      : `-${formatHours(offeredHours)}`}
+                  </span>
+                </div>
+                <div className="shift-preview-ok-note">
+                  {requesterWeekBefore !== null
+                    ? `Se approvata, nella settimana del ${formatIsoDateShort(offeredWeekMonday)} cedi ${formatHours(offeredHours)}.`
+                    : `Se approvata, cedi un turno da ${formatHours(offeredHours)}.`}
+                </div>
+              </div>
+            </div>
+            <ColleagueSwapPreviewBox
+              preview={colleaguePreview}
+              colleagueName={selectedColleague.fullName}
+            />
+          </div>
+        ) : null}
+
+        {mode === 'one_to_one' && requesterOneToOneEval && selectedColleague && colleaguePreview ? (
+          <div className="swap-preview-stack">
+            <IncomingSwapPreviewBox
+              evaluation={requesterOneToOneEval}
+              title="Impatto sui tuoi turni"
+            />
+            <ColleagueSwapPreviewBox
+              preview={colleaguePreview}
+              colleagueName={selectedColleague.fullName}
+            />
           </div>
         ) : null}
 
