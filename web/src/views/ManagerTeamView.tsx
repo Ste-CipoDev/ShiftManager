@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Plus, Trash2, UserCheck, UserX } from 'lucide-react';
+import {
+  AlertTriangle,
+  Plus,
+  RotateCcw,
+  Shield,
+  Trash2,
+  UserCheck,
+  UserX,
+  Users,
+} from 'lucide-react';
 import {
   createDepartment,
   createOperationalRole,
@@ -11,6 +20,17 @@ import {
   listOperationalRoles,
   updateProfileByManager,
 } from '../services/team';
+import {
+  NO_DEPARTMENT_FILTER,
+  buildDeleteDepartmentMessage,
+  buildDeleteRoleMessage,
+  computeTeamSummary,
+  filterActiveProfiles,
+  getDepartmentUsage,
+  getOperationalRoleUsage,
+  validateCatalogEntryName,
+  type DeleteCatalogTarget,
+} from '../lib/teamManagement';
 import type { AppRole, Department, OperationalRole, Profile } from '../types/domain';
 import {
   AlertBanner,
@@ -37,6 +57,10 @@ export function ManagerTeamView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'danger'; text: string } | null>(null);
 
+  // Filtri collaboratori attivi
+  const [searchQuery, setSearchQuery] = useState('');
+  const [departmentFilter, setDepartmentFilter] = useState('');
+
   // Modale modifica profilo
   const [editing, setEditing] = useState<Profile | null>(null);
   const [fullName, setFullName] = useState('');
@@ -56,9 +80,12 @@ export function ManagerTeamView({
 
   // Cataloghi reparti e ruoli
   const [newDeptName, setNewDeptName] = useState('');
+  const [deptFormError, setDeptFormError] = useState<string | null>(null);
   const [newRoleName, setNewRoleName] = useState('');
   const [newRoleDeptId, setNewRoleDeptId] = useState('');
+  const [roleFormError, setRoleFormError] = useState<string | null>(null);
   const [catalogBusy, setCatalogBusy] = useState(false);
+  const [deleteCatalogTarget, setDeleteCatalogTarget] = useState<DeleteCatalogTarget | null>(null);
 
   const mountedRef = useRef(true);
   const controllerRef = useRef<AbortController | null>(null);
@@ -125,6 +152,20 @@ export function ManagerTeamView({
     if (!editing) return;
     setEditError(null);
 
+    const trimmedName = fullName.trim();
+    if (trimmedName.length < 2) {
+      setEditError('Inserisci un nome completo di almeno 2 caratteri.');
+      return;
+    }
+
+    const trimmedJobRole = jobRole.trim();
+    if (trimmedJobRole.length === 1) {
+      setEditError(
+        'La mansione principale deve avere almeno 2 caratteri oppure essere lasciata vuota.',
+      );
+      return;
+    }
+
     const contractNum = Number(contractHours);
     const maxNum = Number(maxHours);
     const restNum = Number(minRest);
@@ -146,9 +187,9 @@ export function ManagerTeamView({
 
     setEditBusy(true);
     const res = await updateProfileByManager(editing.id, {
-      fullName,
+      fullName: trimmedName,
       appRole,
-      jobRole: jobRole.trim() || 'Operatore',
+      jobRole: trimmedJobRole || 'Operatore',
       departmentId: departmentId || null,
       contractWeeklyHours: contractNum,
       maxWeeklyHours: maxNum,
@@ -190,56 +231,113 @@ export function ManagerTeamView({
 
   const handleAddDepartment = async (e: FormEvent) => {
     e.preventDefault();
-    if (newDeptName.trim().length < 2) return;
-    setCatalogBusy(true);
-    const res = await createDepartment(newDeptName);
-    setCatalogBusy(false);
-    if (!res.ok) {
-      setFeedback({ tone: 'danger', text: res.error.message });
-      return;
-    }
-    setNewDeptName('');
-    void loadData();
-  };
+    setDeptFormError(null);
 
-  const handleDeleteDepartment = async (id: string) => {
-    setCatalogBusy(true);
-    const res = await deleteDepartment(id);
-    setCatalogBusy(false);
-    if (!res.ok) {
-      setFeedback({ tone: 'danger', text: res.error.message });
+    const validation = validateCatalogEntryName(newDeptName, departments, 'reparto');
+    if (!validation.ok) {
+      setDeptFormError(validation.message);
       return;
     }
+
+    setCatalogBusy(true);
+    const res = await createDepartment(validation.trimmedName);
+    setCatalogBusy(false);
+
+    if (!res.ok) {
+      setDeptFormError(res.error.message);
+      return;
+    }
+
+    setNewDeptName('');
+    setFeedback({ tone: 'ok', text: `Reparto "${res.value.name}" aggiunto.` });
     void loadData();
   };
 
   const handleAddRole = async (e: FormEvent) => {
     e.preventDefault();
-    if (newRoleName.trim().length < 2) return;
-    setCatalogBusy(true);
-    const res = await createOperationalRole(newRoleName, newRoleDeptId || null);
-    setCatalogBusy(false);
-    if (!res.ok) {
-      setFeedback({ tone: 'danger', text: res.error.message });
+    setRoleFormError(null);
+
+    const validation = validateCatalogEntryName(newRoleName, roles, 'ruolo operativo');
+    if (!validation.ok) {
+      setRoleFormError(validation.message);
       return;
     }
+
+    setCatalogBusy(true);
+    const res = await createOperationalRole(validation.trimmedName, newRoleDeptId || null);
+    setCatalogBusy(false);
+
+    if (!res.ok) {
+      setRoleFormError(res.error.message);
+      return;
+    }
+
     setNewRoleName('');
+    setFeedback({ tone: 'ok', text: `Ruolo operativo "${res.value.name}" aggiunto.` });
     void loadData();
   };
 
-  const handleDeleteRole = async (id: string) => {
+  const handleConfirmDeleteCatalog = async () => {
+    if (!deleteCatalogTarget) return;
+    const target = deleteCatalogTarget;
+
     setCatalogBusy(true);
-    const res = await deleteOperationalRole(id);
+    const res =
+      target.kind === 'department'
+        ? await deleteDepartment(target.item.id)
+        : await deleteOperationalRole(target.item.id);
     setCatalogBusy(false);
+    setDeleteCatalogTarget(null);
+
     if (!res.ok) {
       setFeedback({ tone: 'danger', text: res.error.message });
       return;
     }
+
+    if (target.kind === 'department') {
+      if (departmentFilter === target.item.id) {
+        setDepartmentFilter('');
+      }
+      if (newRoleDeptId === target.item.id) {
+        setNewRoleDeptId('');
+      }
+      setFeedback({ tone: 'ok', text: `Reparto "${target.item.name}" eliminato.` });
+    } else {
+      setFeedback({ tone: 'ok', text: `Ruolo operativo "${target.item.name}" eliminato.` });
+    }
+
     void loadData();
   };
 
+  const resetActiveFilters = () => {
+    setSearchQuery('');
+    setDepartmentFilter('');
+  };
+
+  const summary = computeTeamSummary(profiles);
   const inactiveProfiles = profiles.filter((p) => !p.isActive);
   const activeProfiles = profiles.filter((p) => p.isActive);
+  const hasActiveFilters = searchQuery.trim() !== '' || departmentFilter !== '';
+  const filteredActiveProfiles = filterActiveProfiles(profiles, {
+    searchQuery,
+    departmentFilter,
+  });
+
+  const deleteCatalogDialogTitle =
+    deleteCatalogTarget?.kind === 'department' ? 'Elimina reparto' : 'Elimina ruolo operativo';
+  const deleteCatalogConfirmLabel =
+    deleteCatalogTarget?.kind === 'department' ? 'Elimina reparto' : 'Elimina ruolo';
+  const deleteCatalogDialogMessage = deleteCatalogTarget
+    ? deleteCatalogTarget.kind === 'department'
+      ? buildDeleteDepartmentMessage(
+          deleteCatalogTarget.item.name,
+          getDepartmentUsage(deleteCatalogTarget.item.id, profiles, roles),
+        )
+      : buildDeleteRoleMessage(
+          deleteCatalogTarget.item.name,
+          getOperationalRoleUsage(deleteCatalogTarget.item.name, profiles),
+        )
+    : '';
 
   return (
     <>
@@ -265,6 +363,31 @@ export function ManagerTeamView({
         <LoadingSkeleton rows={4} />
       ) : (
         <div className="list-stack">
+          <div className="planner-summary-strip" aria-label="Riepilogo team">
+            <div className="planner-summary-main">
+              <span className="planner-summary-item">
+                <Users size={14} aria-hidden="true" />
+                <span className="mono tabular">{summary.activeCount} attivi</span>
+                <span aria-hidden="true">·</span>
+                <span className="mono tabular">{summary.inactiveCount} non attivi</span>
+              </span>
+              <span className="planner-summary-item">
+                <Shield size={14} aria-hidden="true" />
+                <span className="mono tabular">{summary.managerCount} manager</span>
+              </span>
+            </div>
+            {summary.activeWithoutDepartmentCount > 0 ? (
+              <div className="planner-summary-flags">
+                <Badge tone="warn">
+                  <AlertTriangle size={12} aria-hidden="true" />
+                  <span className="mono tabular">
+                    {summary.activeWithoutDepartmentCount} senza reparto
+                  </span>
+                </Badge>
+              </div>
+            ) : null}
+          </div>
+
           {inactiveProfiles.length > 0 ? (
             <section className="panel">
               <div className="panel-header">
@@ -277,13 +400,39 @@ export function ManagerTeamView({
                   {inactiveProfiles.map((p) => (
                     <div key={p.id} className="item-card">
                       <div className="item-card-row">
-                        <div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
                             <strong>{p.fullName}</strong>
                             <Badge tone="warn">Non attivo</Badge>
                           </div>
-                          <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+                          <div
+                            style={{
+                              fontSize: 12,
+                              color: 'var(--text-secondary)',
+                              marginTop: 2,
+                              overflowWrap: 'anywhere',
+                            }}
+                          >
                             {p.email}
+                          </div>
+                          <div
+                            style={{
+                              display: 'flex',
+                              flexWrap: 'wrap',
+                              alignItems: 'center',
+                              gap: 8,
+                              fontSize: 12,
+                              color: 'var(--text-secondary)',
+                              marginTop: 4,
+                            }}
+                          >
+                            <span>Mansione: {p.jobRole}</span>
+                            <span aria-hidden="true">·</span>
+                            {p.departmentId ? (
+                              <span>Reparto: {deptMap.get(p.departmentId) ?? '—'}</span>
+                            ) : (
+                              <Badge tone="warn">Senza reparto</Badge>
+                            )}
                           </div>
                         </div>
                         <button
@@ -304,8 +453,52 @@ export function ManagerTeamView({
 
           <section className="panel">
             <div className="panel-header">
-              <h2 className="section-title">Collaboratori attivi ({activeProfiles.length})</h2>
+              <h2 className="section-title">
+                Collaboratori attivi (
+                {hasActiveFilters
+                  ? `${filteredActiveProfiles.length} su ${activeProfiles.length}`
+                  : activeProfiles.length}
+                )
+              </h2>
             </div>
+
+            {activeProfiles.length > 0 ? (
+              <div className="team-filters">
+                <input
+                  type="search"
+                  className="input team-filter-search"
+                  aria-label="Cerca collaboratore per nome, email o mansione"
+                  placeholder="Cerca per nome, email o mansione..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+                <select
+                  className="select team-filter-dept"
+                  aria-label="Filtra collaboratori per reparto"
+                  value={departmentFilter}
+                  onChange={(e) => setDepartmentFilter(e.target.value)}
+                >
+                  <option value="">Tutti i reparti</option>
+                  <option value={NO_DEPARTMENT_FILTER}>Senza reparto</option>
+                  {departments.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+                {hasActiveFilters ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={resetActiveFilters}
+                  >
+                    <RotateCcw size={13} aria-hidden="true" />
+                    <span>Reimposta</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
             {activeProfiles.length === 0 ? (
               <div className="panel-body">
                 <EmptyState
@@ -313,63 +506,167 @@ export function ManagerTeamView({
                   description="Attiva almeno un account dalla sezione superiore."
                 />
               </div>
+            ) : filteredActiveProfiles.length === 0 ? (
+              <div className="panel-body">
+                <EmptyState
+                  title="Nessun collaboratore trovato"
+                  description="Nessun collaboratore attivo corrisponde ai criteri di ricerca selezionati."
+                  action={
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={resetActiveFilters}
+                    >
+                      Reimposta filtri
+                    </button>
+                  }
+                />
+              </div>
             ) : (
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Nome</th>
-                      <th>Reparto</th>
-                      <th>Ruolo</th>
-                      <th className="text-right">Contratto</th>
-                      <th className="text-right">Tetto max</th>
-                      <th className="text-right">Riposo</th>
-                      <th className="text-right">Azioni</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {activeProfiles.map((p) => (
-                      <tr key={p.id}>
-                        <td>
-                          <div style={{ fontWeight: 600 }}>{p.fullName}</div>
-                          <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{p.email}</div>
-                        </td>
-                        <td>{p.departmentId ? deptMap.get(p.departmentId) ?? '—' : '—'}</td>
-                        <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span>{p.jobRole}</span>
-                            {p.appRole === 'manager' ? <Badge tone="accent">Manager</Badge> : null}
+              <>
+                <div className="team-desktop">
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Nome</th>
+                          <th>Reparto</th>
+                          <th>Ruolo</th>
+                          <th className="text-right">Contratto</th>
+                          <th className="text-right">Tetto max</th>
+                          <th className="text-right">Riposo</th>
+                          <th className="text-right">Azioni</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredActiveProfiles.map((p) => (
+                          <tr key={p.id}>
+                            <td>
+                              <div style={{ fontWeight: 600 }}>{p.fullName}</div>
+                              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                                {p.email}
+                              </div>
+                            </td>
+                            <td>{p.departmentId ? deptMap.get(p.departmentId) ?? '—' : '—'}</td>
+                            <td>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <span>{p.jobRole}</span>
+                                {p.appRole === 'manager' ? (
+                                  <Badge tone="accent">Manager</Badge>
+                                ) : null}
+                              </div>
+                            </td>
+                            <td className="text-right mono">{p.contractWeeklyHours}h</td>
+                            <td className="text-right mono">{p.maxWeeklyHours}h</td>
+                            <td className="text-right mono">{p.minRestHours}h</td>
+                            <td className="text-right">
+                              <div style={{ display: 'inline-flex', gap: 6 }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => openEditProfile(p)}
+                                >
+                                  Modifica
+                                </button>
+                                {p.id !== currentUserId ? (
+                                  <button
+                                    type="button"
+                                    className="btn btn-danger btn-sm"
+                                    onClick={() => setDeactivateTarget(p)}
+                                  >
+                                    <UserX size={13} aria-hidden="true" />
+                                    <span>Disattiva</span>
+                                  </button>
+                                ) : null}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="team-mobile panel-body">
+                  <div className="list-stack">
+                    {filteredActiveProfiles.map((p) => (
+                      <div key={p.id} className="item-card">
+                        <div className="item-card-row">
+                          <div style={{ minWidth: 0 }}>
+                            <div
+                              style={{
+                                display: 'flex',
+                                flexWrap: 'wrap',
+                                alignItems: 'center',
+                                gap: 6,
+                              }}
+                            >
+                              <strong>{p.fullName}</strong>
+                              {p.appRole === 'manager' ? (
+                                <Badge tone="accent">Manager</Badge>
+                              ) : null}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: 12,
+                                color: 'var(--text-muted)',
+                                marginTop: 2,
+                                overflowWrap: 'anywhere',
+                              }}
+                            >
+                              {p.email}
+                            </div>
                           </div>
-                        </td>
-                        <td className="text-right mono">{p.contractWeeklyHours}h</td>
-                        <td className="text-right mono">{p.maxWeeklyHours}h</td>
-                        <td className="text-right mono">{p.minRestHours}h</td>
-                        <td className="text-right">
-                          <div style={{ display: 'inline-flex', gap: 6 }}>
+                          {p.departmentId ? (
+                            <Badge tone="neutral">{deptMap.get(p.departmentId) ?? '—'}</Badge>
+                          ) : (
+                            <Badge tone="warn">Senza reparto</Badge>
+                          )}
+                        </div>
+
+                        <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                          Mansione: <span style={{ color: 'var(--text-primary)' }}>{p.jobRole}</span>
+                        </div>
+
+                        <div className="team-mobile-metrics">
+                          <div>
+                            <span className="team-mobile-metric-label">Contratto</span>
+                            <span className="mono tabular">{p.contractWeeklyHours}h</span>
+                          </div>
+                          <div>
+                            <span className="team-mobile-metric-label">Max</span>
+                            <span className="mono tabular">{p.maxWeeklyHours}h</span>
+                          </div>
+                          <div>
+                            <span className="team-mobile-metric-label">Riposo</span>
+                            <span className="mono tabular">{p.minRestHours}h</span>
+                          </div>
+                        </div>
+
+                        <div className="item-card-row" style={{ justifyContent: 'flex-end' }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => openEditProfile(p)}
+                          >
+                            Modifica
+                          </button>
+                          {p.id !== currentUserId ? (
                             <button
                               type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => openEditProfile(p)}
+                              className="btn btn-danger btn-sm"
+                              onClick={() => setDeactivateTarget(p)}
                             >
-                              Modifica
+                              <UserX size={13} aria-hidden="true" />
+                              <span>Disattiva</span>
                             </button>
-                            {p.id !== currentUserId ? (
-                              <button
-                                type="button"
-                                className="btn btn-danger btn-sm"
-                                onClick={() => setDeactivateTarget(p)}
-                              >
-                                <UserX size={13} aria-hidden="true" />
-                                <span>Disattiva</span>
-                              </button>
-                            ) : null}
-                          </div>
-                        </td>
-                      </tr>
+                          ) : null}
+                        </div>
+                      </div>
                     ))}
-                  </tbody>
-                </table>
-              </div>
+                  </div>
+                </div>
+              </>
             )}
           </section>
 
@@ -379,50 +676,60 @@ export function ManagerTeamView({
                 <h2 className="section-title">Reparti ({departments.length})</h2>
               </div>
               <div className="panel-body form-stack">
-                <form onSubmit={handleAddDepartment} style={{ display: 'flex', gap: 8 }}>
-                  <label className="sr-only" htmlFor="new-dept-name">
-                    Nome reparto
-                  </label>
-                  <input
-                    id="new-dept-name"
-                    type="text"
-                    className="input"
-                    value={newDeptName}
-                    onChange={(e) => setNewDeptName(e.target.value)}
-                    placeholder="Nuovo reparto..."
-                    disabled={catalogBusy}
-                  />
-                  <button type="submit" className="btn btn-secondary" disabled={catalogBusy}>
-                    <Plus size={14} aria-hidden="true" />
-                    <span>Aggiungi</span>
-                  </button>
+                <form onSubmit={(e) => void handleAddDepartment(e)} className="form-stack">
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <label className="sr-only" htmlFor="new-dept-name">
+                      Nome reparto
+                    </label>
+                    <input
+                      id="new-dept-name"
+                      type="text"
+                      className="input"
+                      value={newDeptName}
+                      onChange={(e) => {
+                        setNewDeptName(e.target.value);
+                        if (deptFormError) setDeptFormError(null);
+                      }}
+                      placeholder="Nuovo reparto..."
+                      disabled={catalogBusy}
+                      aria-invalid={deptFormError !== null}
+                      aria-describedby={deptFormError ? 'dept-form-error' : undefined}
+                    />
+                    <button type="submit" className="btn btn-secondary" disabled={catalogBusy}>
+                      <Plus size={14} aria-hidden="true" />
+                      <span>Aggiungi</span>
+                    </button>
+                  </div>
+                  {deptFormError ? (
+                    <p id="dept-form-error" className="field-error" role="alert">
+                      {deptFormError}
+                    </p>
+                  ) : null}
                 </form>
 
                 <div className="list-stack">
-                  {departments.map((d) => (
-                    <div
-                      key={d.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '8px 10px',
-                        borderRadius: 'var(--radius-md)',
-                        border: '1px solid var(--border-subtle)',
-                      }}
-                    >
-                      <span>{d.name}</span>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => void handleDeleteDepartment(d.id)}
-                        disabled={catalogBusy}
-                        aria-label={`Elimina reparto ${d.name}`}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  ))}
+                  {departments.map((d) => {
+                    const usage = getDepartmentUsage(d.id, profiles, roles);
+                    return (
+                      <div key={d.id} className="catalog-row">
+                        <span className="catalog-row-name">{d.name}</span>
+                        <div className="catalog-row-actions">
+                          <span className="badge badge-neutral mono tabular">
+                            {usage.totalProfileCount} collab.
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => setDeleteCatalogTarget({ kind: 'department', item: d })}
+                            disabled={catalogBusy}
+                            aria-label={`Elimina reparto ${d.name}`}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </section>
@@ -432,7 +739,7 @@ export function ManagerTeamView({
                 <h2 className="section-title">Ruoli operativi ({roles.length})</h2>
               </div>
               <div className="panel-body form-stack">
-                <form onSubmit={handleAddRole} className="form-stack">
+                <form onSubmit={(e) => void handleAddRole(e)} className="form-stack">
                   <div style={{ display: 'flex', gap: 8 }}>
                     <label className="sr-only" htmlFor="new-role-name">
                       Nome ruolo operativo
@@ -442,9 +749,14 @@ export function ManagerTeamView({
                       type="text"
                       className="input"
                       value={newRoleName}
-                      onChange={(e) => setNewRoleName(e.target.value)}
+                      onChange={(e) => {
+                        setNewRoleName(e.target.value);
+                        if (roleFormError) setRoleFormError(null);
+                      }}
                       placeholder="Nuovo ruolo (es. Bar)..."
                       disabled={catalogBusy}
+                      aria-invalid={roleFormError !== null}
+                      aria-describedby={roleFormError ? 'role-form-error' : undefined}
                     />
                     <button type="submit" className="btn btn-secondary" disabled={catalogBusy}>
                       <Plus size={14} aria-hidden="true" />
@@ -455,7 +767,10 @@ export function ManagerTeamView({
                     aria-label="Reparto predefinito del ruolo"
                     className="select"
                     value={newRoleDeptId}
-                    onChange={(e) => setNewRoleDeptId(e.target.value)}
+                    onChange={(e) => {
+                      setNewRoleDeptId(e.target.value);
+                      if (roleFormError) setRoleFormError(null);
+                    }}
                     disabled={catalogBusy}
                   >
                     <option value="">Reparto opzionale (trasversale)</option>
@@ -465,40 +780,43 @@ export function ManagerTeamView({
                       </option>
                     ))}
                   </select>
+                  {roleFormError ? (
+                    <p id="role-form-error" className="field-error" role="alert">
+                      {roleFormError}
+                    </p>
+                  ) : null}
                 </form>
 
                 <div className="list-stack">
-                  {roles.map((r) => (
-                    <div
-                      key={r.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '8px 10px',
-                        borderRadius: 'var(--radius-md)',
-                        border: '1px solid var(--border-subtle)',
-                      }}
-                    >
-                      <div>
-                        <span>{r.name}</span>
-                        {r.departmentId ? (
-                          <span style={{ fontSize: 12, color: 'var(--text-muted)', marginLeft: 8 }}>
-                            ({deptMap.get(r.departmentId) ?? ''})
+                  {roles.map((r) => {
+                    const usage = getOperationalRoleUsage(r.name, profiles);
+                    return (
+                      <div key={r.id} className="catalog-row">
+                        <div className="catalog-row-name">
+                          <span>{r.name}</span>
+                          {r.departmentId ? (
+                            <span style={{ fontSize: 12, color: 'var(--text-muted)', marginLeft: 8 }}>
+                              ({deptMap.get(r.departmentId) ?? ''})
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="catalog-row-actions">
+                          <span className="badge badge-neutral mono tabular">
+                            {usage.totalProfileCount} collab.
                           </span>
-                        ) : null}
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => setDeleteCatalogTarget({ kind: 'role', item: r })}
+                            disabled={catalogBusy}
+                            aria-label={`Elimina ruolo ${r.name}`}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
                       </div>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => void handleDeleteRole(r.id)}
-                        disabled={catalogBusy}
-                        aria-label={`Elimina ruolo ${r.name}`}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </section>
@@ -509,13 +827,17 @@ export function ManagerTeamView({
       <Modal
         isOpen={editing !== null}
         title={editing ? `Scheda: ${editing.fullName}` : 'Scheda collaboratore'}
-        onClose={() => setEditing(null)}
+        onClose={() => {
+          if (!editBusy) setEditing(null);
+        }}
         footer={
           <>
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => setEditing(null)}
+              onClick={() => {
+                if (!editBusy) setEditing(null);
+              }}
               disabled={editBusy}
             >
               Annulla
@@ -666,6 +988,13 @@ export function ManagerTeamView({
               </label>
             </div>
           </div>
+
+          {editing?.id === currentUserId ? (
+            <p className="field-hint" style={{ margin: 0 }}>
+              Per sicurezza non è possibile modificare il proprio ruolo di sistema o disattivare il
+              proprio account da questa scheda.
+            </p>
+          ) : null}
         </form>
       </Modal>
 
@@ -680,8 +1009,23 @@ export function ManagerTeamView({
         confirmLabel="Disattiva collaboratore"
         danger
         busy={deactivateBusy}
-        onCancel={() => setDeactivateTarget(null)}
+        onCancel={() => {
+          if (!deactivateBusy) setDeactivateTarget(null);
+        }}
         onConfirm={() => void handleConfirmDeactivate()}
+      />
+
+      <ConfirmDialog
+        isOpen={deleteCatalogTarget !== null}
+        title={deleteCatalogDialogTitle}
+        message={deleteCatalogDialogMessage}
+        confirmLabel={deleteCatalogConfirmLabel}
+        danger
+        busy={catalogBusy}
+        onCancel={() => {
+          if (!catalogBusy) setDeleteCatalogTarget(null);
+        }}
+        onConfirm={() => void handleConfirmDeleteCatalog()}
       />
     </>
   );

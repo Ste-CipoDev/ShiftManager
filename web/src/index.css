@@ -583,6 +583,12 @@ button {
   color: var(--text-muted);
 }
 
+.field-error {
+  margin: 0;
+  font-size: 12px;
+  color: #fca5a5;
+}
+
 .preset-row {
   display: flex;
   flex-wrap: wrap;
@@ -1226,6 +1232,99 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+/* --- Team Management (Filters, Responsive Table/Cards & Catalogs) --- */
+.team-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.team-filter-search,
+.team-filter-dept {
+  min-width: 0;
+}
+
+.team-desktop {
+  display: none;
+}
+
+.team-mobile {
+  display: flex;
+  flex-direction: column;
+}
+
+@media (min-width: 768px) {
+  .team-filters {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .team-filter-search {
+    flex: 1 1 240px;
+  }
+
+  .team-filter-dept {
+    width: auto;
+    min-width: 190px;
+  }
+
+  .team-desktop {
+    display: block;
+  }
+
+  .team-mobile {
+    display: none;
+  }
+}
+
+.team-mobile-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+}
+
+.team-mobile-metrics > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.team-mobile-metric-label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.catalog-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.catalog-row-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.catalog-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 /* --- Modals --- */
