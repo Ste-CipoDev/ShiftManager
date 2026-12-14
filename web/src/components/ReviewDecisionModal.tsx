@@ -45,6 +45,7 @@ export function ReviewDecisionModal({
     <Modal
       isOpen={isOpen}
       title={title}
+      closeDisabled={busy}
       onClose={onClose}
       footer={
         <>

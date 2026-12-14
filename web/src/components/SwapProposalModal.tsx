@@ -182,6 +182,7 @@ export function SwapProposalModal({
     <Modal
       isOpen={isOpen}
       title="Cedi o scambia turno"
+      closeDisabled={busy}
       onClose={onClose}
       footer={
         <>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { resolveTabNavigationIndex } from '../lib/a11y';
 import {
   addDaysIso,
   formatIsoDateShort,
@@ -34,9 +35,12 @@ export function EmployeeTeamScheduleView({
 
   const mountedRef = useRef(true);
   const controllerRef = useRef<AbortController | null>(null);
+  const dayTabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const weekDays = getWeekDays(weekMonday);
   const weekSunday = weekDays[6] ?? addDaysIso(weekMonday, 6);
+  const selectedDayIndex = weekDays.indexOf(mobileDayIso);
+  const activeTabIndex = selectedDayIndex >= 0 ? selectedDayIndex : 0;
 
   useEffect(() => {
     if (mobileDayIso < weekMonday || mobileDayIso > weekSunday) {
@@ -241,16 +245,33 @@ export function EmployeeTeamScheduleView({
 
           <div className="planner-mobile">
             <div className="day-strip" role="tablist" aria-label="Giorni della settimana">
-              {weekDays.map((dayIso) => {
+              {weekDays.map((dayIso, idx) => {
                 const active = dayIso === mobileDayIso;
                 return (
                   <button
                     key={dayIso}
+                    ref={(el) => {
+                      dayTabRefs.current[idx] = el;
+                    }}
                     type="button"
                     role="tab"
+                    tabIndex={idx === activeTabIndex ? 0 : -1}
                     aria-selected={active}
                     className={`day-strip-btn ${active ? 'active' : ''}`}
                     onClick={() => setMobileDayIso(dayIso)}
+                    onKeyDown={(e) => {
+                      const nextIdx = resolveTabNavigationIndex(e.key, idx, weekDays.length);
+                      if (nextIdx === null) {
+                        return;
+                      }
+                      const nextDay = weekDays[nextIdx];
+                      if (!nextDay) {
+                        return;
+                      }
+                      e.preventDefault();
+                      setMobileDayIso(nextDay);
+                      dayTabRefs.current[nextIdx]?.focus();
+                    }}
                   >
                     <span>{formatIsoDayShort(dayIso)}</span>
                     <span className="day-strip-num">{dayIso.slice(8, 10)}</span>

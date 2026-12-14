@@ -33,6 +33,9 @@ export function AppShell({
 
   return (
     <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        Vai al contenuto principale
+      </a>
       <aside className="sidebar" aria-label="Navigazione principale">
         <div className="sidebar-header">
           <div className="brand-mark" aria-hidden="true">
@@ -61,8 +64,15 @@ export function AppShell({
                   {item.icon}
                   <span>{item.label}</span>
                 </span>
-                {item.badgeCount && item.badgeCount > 0 ? (
-                  <span className="nav-badge">{item.badgeCount}</span>
+                {item.badgeCount !== undefined && item.badgeCount > 0 ? (
+                  <span className="nav-badge">
+                    <span aria-hidden="true">{item.badgeCount}</span>
+                    <span className="sr-only">
+                      {item.badgeCount === 1
+                        ? ' (1 in sospeso)'
+                        : ` (${item.badgeCount} in sospeso)`}
+                    </span>
+                  </span>
                 ) : null}
               </button>
             );
@@ -127,7 +137,9 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="page-content">{children}</main>
+        <main id="main-content" tabIndex={-1} className="page-content">
+          {children}
+        </main>
       </div>
 
       <nav className="bottom-nav" aria-label="Navigazione mobile">
@@ -143,8 +155,15 @@ export function AppShell({
             >
               {item.icon}
               <span>{item.label}</span>
-              {item.badgeCount && item.badgeCount > 0 ? (
-                <span className="nav-badge">{item.badgeCount}</span>
+              {item.badgeCount !== undefined && item.badgeCount > 0 ? (
+                <span className="nav-badge">
+                  <span aria-hidden="true">{item.badgeCount}</span>
+                  <span className="sr-only">
+                    {item.badgeCount === 1
+                      ? ' (1 in sospeso)'
+                      : ` (${item.badgeCount} in sospeso)`}
+                  </span>
+                </span>
               ) : null}
             </button>
           );

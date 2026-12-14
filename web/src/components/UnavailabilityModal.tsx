@@ -212,6 +212,7 @@ export function UnavailabilityModal({
     <Modal
       isOpen={isOpen}
       title={editing ? 'Modifica richiesta assenza' : 'Nuova richiesta assenza o permesso'}
+      closeDisabled={busy}
       onClose={onClose}
       footer={
         <>

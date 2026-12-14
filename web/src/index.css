@@ -99,6 +99,29 @@ button {
   border: 0;
 }
 
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 12px;
+  z-index: 100;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-elevated);
+  border: 2px solid var(--border-focus);
+  color: var(--text-primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  top: 12px;
+  outline: none;
+}
+
+#main-content:focus {
+  outline: none;
+}
+
 /* --- Layout Shell --- */
 .app-shell {
   min-height: 100dvh;

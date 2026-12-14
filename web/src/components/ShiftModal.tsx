@@ -164,6 +164,7 @@ export function ShiftModal({
     <Modal
       isOpen={isOpen}
       title={editingShift ? 'Modifica turno' : 'Nuovo turno'}
+      closeDisabled={busy}
       onClose={onClose}
       footer={
         <>

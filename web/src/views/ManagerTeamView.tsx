@@ -827,6 +827,7 @@ export function ManagerTeamView({
       <Modal
         isOpen={editing !== null}
         title={editing ? `Scheda: ${editing.fullName}` : 'Scheda collaboratore'}
+        closeDisabled={editBusy}
         onClose={() => {
           if (!editBusy) setEditing(null);
         }}

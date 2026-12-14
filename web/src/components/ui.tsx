@@ -1,5 +1,6 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { AlertCircle, CheckCircle2, Info, RefreshCw, X } from 'lucide-react';
+import { getFocusableElements, resolveFocusTrapAction, restoreFocusSafely } from '../lib/a11y';
 
 export type BadgeTone = 'neutral' | 'accent' | 'ok' | 'warn' | 'danger';
 
@@ -70,31 +71,82 @@ export function LoadingSkeleton({ rows = 4 }: { rows?: number }) {
 export function Modal({
   isOpen,
   title,
+  closeDisabled = false,
   onClose,
   footer,
   children,
 }: {
   isOpen: boolean;
   title: string;
+  closeDisabled?: boolean;
   onClose: () => void;
   footer?: ReactNode;
   children: ReactNode;
 }) {
+  const titleId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(onClose);
+  const closeDisabledRef = useRef(closeDisabled);
+  onCloseRef.current = onClose;
+  closeDisabledRef.current = closeDisabled;
 
   useEffect(() => {
     if (!isOpen) {
       return;
     }
-    closeBtnRef.current?.focus();
+
+    const panel = panelRef.current;
+    const previousFocus =
+      document.activeElement instanceof HTMLElement &&
+      !(panel?.contains(document.activeElement) ?? false)
+        ? document.activeElement
+        : null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    if (closeBtnRef.current && !closeDisabledRef.current) {
+      closeBtnRef.current.focus();
+    } else if (panel) {
+      const firstFocusable = getFocusableElements(panel)[0];
+      if (firstFocusable) {
+        firstFocusable.focus();
+      } else {
+        panel.focus();
+      }
+    }
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onClose();
+        if (!closeDisabledRef.current) {
+          e.preventDefault();
+          onCloseRef.current();
+        }
+        return;
+      }
+
+      if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey && panelRef.current) {
+        const focusables = getFocusableElements(panelRef.current);
+        const activeEl =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const action = resolveFocusTrapAction(focusables, activeEl, e.shiftKey);
+        if (action.type === 'focus') {
+          e.preventDefault();
+          action.target.focus();
+        } else if (action.type === 'focus_container') {
+          e.preventDefault();
+          panelRef.current.focus();
+        }
       }
     };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+      restoreFocusSafely(previousFocus);
+    };
+  }, [isOpen]);
 
   if (!isOpen) {
     return null;
@@ -104,22 +156,32 @@ export function Modal({
     <div
       className="modal-backdrop"
       onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
+        if (!closeDisabled && e.target === e.currentTarget) {
+          onCloseRef.current();
         }
       }}
     >
-      <div className="modal-panel" role="dialog" aria-modal="true" aria-label={title}>
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        className="modal-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+      >
         <div className="modal-header">
-          <h2 className="modal-title">{title}</h2>
+          <h2 id={titleId} className="modal-title">
+            {title}
+          </h2>
           <button
             ref={closeBtnRef}
             type="button"
             className="btn btn-ghost btn-sm"
             onClick={onClose}
+            disabled={closeDisabled}
             aria-label="Chiudi finestra"
           >
-            <X size={16} />
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
         <div className="modal-body">{children}</div>
@@ -152,6 +214,7 @@ export function ConfirmDialog({
     <Modal
       isOpen={isOpen}
       title={title}
+      closeDisabled={busy}
       onClose={onCancel}
       footer={
         <>

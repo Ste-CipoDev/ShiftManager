@@ -20,6 +20,7 @@ import {
   getIsoWeekMonday,
   getWeekDays,
 } from '../lib/dates';
+import { resolveTabNavigationIndex } from '../lib/a11y';
 import { computeWeeklyCoverage, type DailyCoverageSummary } from '../lib/plannerCoverage';
 import {
   copyPreviousWeekShifts,
@@ -141,9 +142,12 @@ export function ManagerPlannerView({
 
   const mountedRef = useRef(true);
   const fetchControllerRef = useRef<AbortController | null>(null);
+  const dayTabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const weekDays = getWeekDays(weekMonday);
   const weekSunday = weekDays[6] ?? addDaysIso(weekMonday, 6);
+  const selectedDayIndex = weekDays.indexOf(mobileDayIso);
+  const activeTabIndex = selectedDayIndex >= 0 ? selectedDayIndex : 0;
   const defaultCreateDate = todayIso >= weekMonday && todayIso <= weekSunday ? todayIso : weekMonday;
 
   useEffect(() => {
@@ -654,7 +658,7 @@ export function ManagerPlannerView({
           {/* Vista Mobile: Selettore giorno + Agenda giornaliera */}
           <div className="planner-mobile">
             <div className="day-strip" role="tablist" aria-label="Giorni della settimana">
-              {weekDays.map((dayIso) => {
+              {weekDays.map((dayIso, idx) => {
                 const active = dayIso === mobileDayIso;
                 const dayNum = dayIso.slice(8, 10);
                 const dayLabel = formatIsoDayShort(dayIso);
@@ -666,8 +670,12 @@ export function ManagerPlannerView({
                 return (
                   <button
                     key={dayIso}
+                    ref={(el) => {
+                      dayTabRefs.current[idx] = el;
+                    }}
                     type="button"
                     role="tab"
+                    tabIndex={idx === activeTabIndex ? 0 : -1}
                     aria-selected={active}
                     aria-label={`${dayLabel} ${dayNum}: ${
                       isUncovered
@@ -676,6 +684,19 @@ export function ManagerPlannerView({
                     }`}
                     className={`day-strip-btn ${active ? 'active' : ''}`}
                     onClick={() => setMobileDayIso(dayIso)}
+                    onKeyDown={(e) => {
+                      const nextIdx = resolveTabNavigationIndex(e.key, idx, weekDays.length);
+                      if (nextIdx === null) {
+                        return;
+                      }
+                      const nextDay = weekDays[nextIdx];
+                      if (!nextDay) {
+                        return;
+                      }
+                      e.preventDefault();
+                      setMobileDayIso(nextDay);
+                      dayTabRefs.current[nextIdx]?.focus();
+                    }}
                   >
                     <span>{dayLabel}</span>
                     <span className="day-strip-num">{dayNum}</span>
