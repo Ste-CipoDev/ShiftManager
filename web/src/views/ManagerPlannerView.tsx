@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Copy, Plus } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CalendarOff,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Copy,
+  Plus,
+} from 'lucide-react';
 import {
   addDaysIso,
   computeEmployeeWeekHours,
@@ -11,6 +20,7 @@ import {
   getIsoWeekMonday,
   getWeekDays,
 } from '../lib/dates';
+import { computeWeeklyCoverage, type DailyCoverageSummary } from '../lib/plannerCoverage';
 import {
   copyPreviousWeekShifts,
   createShift,
@@ -41,6 +51,54 @@ import {
   LoadingSkeleton,
   Modal,
 } from '../components/ui';
+
+function getActivePeriodChips(day: DailyCoverageSummary) {
+  return [
+    { key: 'morning', code: 'M', count: day.periods.morning, title: 'Mattina (05:00–12:59)' },
+    { key: 'afternoon', code: 'P', count: day.periods.afternoon, title: 'Pomeriggio (13:00–20:59)' },
+    { key: 'night', code: 'N', count: day.periods.night, title: 'Notte (21:00–04:59)' },
+  ].filter((item) => item.count > 0);
+}
+
+function formatAbsenceSummary(day: DailyCoverageSummary): string | null {
+  if (day.fullDayAbsentCount === 0 && day.hourlyLeaveCount === 0) {
+    return null;
+  }
+  if (day.fullDayAbsentCount > 0 && day.hourlyLeaveCount > 0) {
+    return `${day.fullDayAbsentCount} ass. · ${day.hourlyLeaveCount} perm.`;
+  }
+  if (day.fullDayAbsentCount > 0) {
+    return `${day.fullDayAbsentCount} ass.`;
+  }
+  return `${day.hourlyLeaveCount} perm.`;
+}
+
+function formatAbsenceTitle(day: DailyCoverageSummary): string {
+  const parts: string[] = [];
+  if (day.fullDayAbsentCount > 0) {
+    parts.push(`${day.fullDayAbsentCount} assenze giornata intera`);
+  }
+  if (day.hourlyLeaveCount > 0) {
+    parts.push(`${day.hourlyLeaveCount} permessi orari`);
+  }
+  return parts.join(', ');
+}
+
+function PeriodChipsRow({ day }: { day: DailyCoverageSummary }) {
+  const chips = getActivePeriodChips(day);
+  if (chips.length === 0) {
+    return null;
+  }
+  return (
+    <div className="matrix-footer-periods">
+      {chips.map((chip) => (
+        <span key={chip.key} className="period-chip mono tabular" title={chip.title}>
+          {chip.code} {chip.count}
+        </span>
+      ))}
+    </div>
+  );
+}
 
 export function ManagerPlannerView({
   currentUserId,
@@ -140,11 +198,34 @@ export function ManagerPlannerView({
     };
   }, [loadData, refreshToken]);
 
-  const activeEmployees = profiles.filter((p) => {
-    if (!p.isActive) return false;
-    if (selectedDeptId !== 'all' && p.departmentId !== selectedDeptId) return false;
-    return true;
-  });
+  const activeEmployees = useMemo(
+    () =>
+      profiles.filter((p) => {
+        if (!p.isActive) return false;
+        if (selectedDeptId !== 'all' && p.departmentId !== selectedDeptId) return false;
+        return true;
+      }),
+    [profiles, selectedDeptId],
+  );
+
+  const coverage = useMemo(
+    () =>
+      computeWeeklyCoverage({
+        weekMonday,
+        employees: activeEmployees,
+        shifts,
+        unavailabilities,
+      }),
+    [weekMonday, activeEmployees, shifts, unavailabilities],
+  );
+
+  const mobileDaySummary = coverage.byDate.get(mobileDayIso);
+  const mobileDayAbsence = mobileDaySummary ? formatAbsenceSummary(mobileDaySummary) : null;
+  const mobileDayHasPeriods =
+    mobileDaySummary !== undefined &&
+    (mobileDaySummary.periods.morning > 0 ||
+      mobileDaySummary.periods.afternoon > 0 ||
+      mobileDaySummary.periods.night > 0);
 
   const deptMap = new Map(departments.map((d) => [d.id, d.name]));
 
@@ -335,6 +416,62 @@ export function ManagerPlannerView({
         </div>
       ) : (
         <>
+          <div className="planner-summary-strip" aria-label="Riepilogo copertura settimanale">
+            <div className="planner-summary-main">
+              <span className="planner-summary-item">
+                <Clock size={14} aria-hidden="true" />
+                <span className="mono tabular">
+                  {coverage.totalShifts} {coverage.totalShifts === 1 ? 'turno' : 'turni'}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="mono tabular">
+                  {formatHours(coverage.totalScheduledHours)} / {formatHours(coverage.totalContractHours)}
+                </span>
+              </span>
+
+              <Badge tone={coverage.uncoveredDays > 0 ? 'warn' : 'ok'}>
+                {coverage.uncoveredDays > 0 ? (
+                  <AlertTriangle size={12} aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 size={12} aria-hidden="true" />
+                )}
+                <span className="mono tabular">
+                  {coverage.uncoveredDays === 0 ? '0 scoperti' : `${coverage.uncoveredDays} scoperti`}
+                </span>
+              </Badge>
+            </div>
+
+            {coverage.atLimitEmployeeCount > 0 ||
+            coverage.overContractOnlyEmployeeCount > 0 ||
+            coverage.totalApprovedAbsenceDays > 0 ? (
+              <div className="planner-summary-flags">
+                {coverage.atLimitEmployeeCount > 0 ? (
+                  <Badge tone="danger">
+                    <span className="mono tabular">Al max {coverage.atLimitEmployeeCount}</span>
+                  </Badge>
+                ) : null}
+                {coverage.overContractOnlyEmployeeCount > 0 ? (
+                  <Badge tone="warn">
+                    <span className="mono tabular">
+                      In extra {coverage.overContractOnlyEmployeeCount}
+                    </span>
+                  </Badge>
+                ) : null}
+                {coverage.totalApprovedAbsenceDays > 0 ? (
+                  <span
+                    className="badge badge-neutral"
+                    title={`${coverage.totalApprovedAbsenceDays} giorni di assenza approvata su ${coverage.employeesWithAbsenceCount} collaboratori`}
+                  >
+                    <CalendarOff size={12} aria-hidden="true" />
+                    <span className="mono tabular">
+                      Assenze {coverage.totalApprovedAbsenceDays}g
+                    </span>
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
           {/* Vista Desktop: Matrice Dipendenti x 7 giorni */}
           <div className="planner-desktop">
             <div className="matrix-scroll">
@@ -451,6 +588,65 @@ export function ManagerPlannerView({
                     );
                   })}
                 </tbody>
+                <tfoot>
+                  <tr>
+                    <th scope="row" className="matrix-col-employee matrix-footer-label">
+                      <div>Totale copertura</div>
+                      <div className="matrix-footer-caption mono tabular">
+                        {coverage.activeEmployeeCount}{' '}
+                        {coverage.activeEmployeeCount === 1 ? 'risorsa' : 'risorse'}
+                      </div>
+                    </th>
+                    {weekDays.map((dayIso) => {
+                      const daySummary = coverage.byDate.get(dayIso);
+                      const isToday = dayIso === todayIso;
+                      if (!daySummary) {
+                        return (
+                          <td
+                            key={dayIso}
+                            className={`matrix-footer-cell ${isToday ? 'today-col' : ''}`}
+                          />
+                        );
+                      }
+                      const absenceNote = formatAbsenceSummary(daySummary);
+
+                      return (
+                        <td
+                          key={dayIso}
+                          className={`matrix-footer-cell ${isToday ? 'today-col' : ''}`}
+                        >
+                          <div className="matrix-footer-stack">
+                            {daySummary.isUncovered ? (
+                              <span className="badge badge-warn">Scoperto · 0 turni</span>
+                            ) : (
+                              <>
+                                <div className="matrix-footer-primary mono tabular">
+                                  {daySummary.uniqueEmployeeCount} pers. ·{' '}
+                                  {formatHours(daySummary.totalHours)}
+                                </div>
+                                {daySummary.shiftCount !== daySummary.uniqueEmployeeCount ? (
+                                  <div className="matrix-footer-sub mono tabular">
+                                    {daySummary.shiftCount} turni
+                                  </div>
+                                ) : null}
+                                <PeriodChipsRow day={daySummary} />
+                              </>
+                            )}
+
+                            {absenceNote ? (
+                              <div
+                                className="matrix-footer-absence mono tabular"
+                                title={formatAbsenceTitle(daySummary)}
+                              >
+                                {absenceNote}
+                              </div>
+                            ) : null}
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                </tfoot>
               </table>
             </div>
           </div>
@@ -461,21 +657,73 @@ export function ManagerPlannerView({
               {weekDays.map((dayIso) => {
                 const active = dayIso === mobileDayIso;
                 const dayNum = dayIso.slice(8, 10);
+                const dayLabel = formatIsoDayShort(dayIso);
+                const daySummary = coverage.byDate.get(dayIso);
+                const shiftCount = daySummary?.shiftCount ?? 0;
+                const isUncovered = daySummary?.isUncovered ?? true;
+                const uniqueCount = daySummary?.uniqueEmployeeCount ?? 0;
+
                 return (
                   <button
                     key={dayIso}
                     type="button"
                     role="tab"
                     aria-selected={active}
+                    aria-label={`${dayLabel} ${dayNum}: ${
+                      isUncovered
+                        ? 'nessun turno, giornata scoperta'
+                        : `${shiftCount} ${shiftCount === 1 ? 'turno' : 'turni'}, ${uniqueCount} persone`
+                    }`}
                     className={`day-strip-btn ${active ? 'active' : ''}`}
                     onClick={() => setMobileDayIso(dayIso)}
                   >
-                    <span>{formatIsoDayShort(dayIso)}</span>
+                    <span>{dayLabel}</span>
                     <span className="day-strip-num">{dayNum}</span>
+                    <span
+                      className={`day-strip-count mono tabular ${isUncovered ? 'warn' : ''}`}
+                      aria-hidden="true"
+                    >
+                      {shiftCount}t
+                    </span>
                   </button>
                 );
               })}
             </div>
+
+            {mobileDaySummary ? (
+              <div className="mobile-day-summary" aria-live="polite">
+                <div className="mobile-day-summary-header">
+                  <span className="mobile-day-summary-title">
+                    {formatIsoDayShort(mobileDayIso)} {formatIsoDateShort(mobileDayIso)}
+                  </span>
+                  {mobileDaySummary.isUncovered ? (
+                    <Badge tone="warn">Scoperto · 0 turni</Badge>
+                  ) : (
+                    <span className="mobile-day-summary-metric mono tabular">
+                      {mobileDaySummary.uniqueEmployeeCount} pers. ·{' '}
+                      {formatHours(mobileDaySummary.totalHours)}
+                      {mobileDaySummary.shiftCount !== mobileDaySummary.uniqueEmployeeCount
+                        ? ` · ${mobileDaySummary.shiftCount} turni`
+                        : ''}
+                    </span>
+                  )}
+                </div>
+
+                {mobileDayHasPeriods || mobileDayAbsence ? (
+                  <div className="mobile-day-summary-meta">
+                    <PeriodChipsRow day={mobileDaySummary} />
+                    {mobileDayAbsence ? (
+                      <span
+                        className="matrix-footer-absence mono tabular"
+                        title={formatAbsenceTitle(mobileDaySummary)}
+                      >
+                        {mobileDayAbsence}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
 
             <div className="list-stack">
               {activeEmployees.map((emp) => {
