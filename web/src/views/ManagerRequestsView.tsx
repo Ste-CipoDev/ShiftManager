@@ -1,10 +1,32 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { formatIsoDateShort, formatRomeDateKey, formatRomeTime } from '../lib/dates';
-import { listShiftsByIds } from '../services/shifts';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  addDaysIso,
+  formatIsoDateShort,
+  formatRomeDateKey,
+  formatRomeTime,
+  toRomeIsoTimestamp,
+} from '../lib/dates';
+import {
+  buildShiftFetchPlan,
+  evaluateManagerSwapReview,
+  evaluateManagerUnavailabilityReview,
+  type DateIsoRange,
+} from '../lib/managerReviewChecks';
+import { listShiftsByIds, listShiftsForEmployeesInRange } from '../services/shifts';
 import { listShiftSwapRequests, reviewShiftSwap } from '../services/swaps';
-import { listAllProfilesForManager } from '../services/team';
+import { listAllProfilesForManager, listDepartments } from '../services/team';
 import { listUnavailabilities, reviewUnavailability } from '../services/unavailabilities';
-import type { Profile, Shift, ShiftSwapRequest, Unavailability } from '../types/domain';
+import type {
+  Department,
+  Profile,
+  Shift,
+  ShiftSwapRequest,
+  Unavailability,
+} from '../types/domain';
+import {
+  ManagerSwapPreviewBox,
+  ManagerUnavailabilityPreviewBox,
+} from '../components/ManagerReviewPreviewCard';
 import { ReviewDecisionModal } from '../components/ReviewDecisionModal';
 import { AlertBanner, Badge, EmptyState, LoadingSkeleton } from '../components/ui';
 
@@ -29,9 +51,12 @@ export function ManagerRequestsView({
 }) {
   const [tab, setTab] = useState<'pending' | 'history'>('pending');
   const [profiles, setProfiles] = useState<readonly Profile[]>([]);
+  const [departments, setDepartments] = useState<readonly Department[]>([]);
   const [unavailabilities, setUnavailabilities] = useState<readonly Unavailability[]>([]);
   const [swaps, setSwaps] = useState<readonly ShiftSwapRequest[]>([]);
   const [shiftsById, setShiftsById] = useState<ReadonlyMap<string, Shift>>(new Map());
+  const [extendedShifts, setExtendedShifts] = useState<readonly Shift[]>([]);
+  const [loadedRanges, setLoadedRanges] = useState<readonly DateIsoRange[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -52,8 +77,9 @@ export function ManagerRequestsView({
     setLoading(true);
     setErrorMsg(null);
 
-    const [profRes, unavailRes, swapRes] = await Promise.all([
+    const [profRes, deptRes, unavailRes, swapRes] = await Promise.all([
       listAllProfilesForManager(controller.signal),
+      listDepartments(controller.signal),
       listUnavailabilities(controller.signal),
       listShiftSwapRequests(controller.signal),
     ]);
@@ -62,7 +88,7 @@ export function ManagerRequestsView({
       return;
     }
 
-    const firstFailure = [profRes, unavailRes, swapRes].find((r) => !r.ok);
+    const firstFailure = [profRes, deptRes, unavailRes, swapRes].find((r) => !r.ok);
     if (firstFailure && !firstFailure.ok) {
       if (firstFailure.error.code !== 'ABORTED') {
         setErrorMsg(firstFailure.error.message);
@@ -71,25 +97,91 @@ export function ManagerRequestsView({
       return;
     }
 
-    if (profRes.ok) setProfiles(profRes.value);
-    if (unavailRes.ok) setUnavailabilities(unavailRes.value);
-    if (swapRes.ok) {
-      setSwaps(swapRes.value);
-      const ids = new Set<string>();
-      for (const sw of swapRes.value) {
-        ids.add(sw.shiftId);
-        if (sw.targetShiftId) {
-          ids.add(sw.targetShiftId);
-        }
+    if (!profRes.ok || !deptRes.ok || !unavailRes.ok || !swapRes.ok) {
+      setLoading(false);
+      return;
+    }
+
+    const ids = new Set<string>();
+    for (const sw of swapRes.value) {
+      ids.add(sw.shiftId);
+      if (sw.targetShiftId) {
+        ids.add(sw.targetShiftId);
       }
-      const shiftsRes = await listShiftsByIds([...ids], controller.signal);
+    }
+
+    const shiftsRes = await listShiftsByIds([...ids], controller.signal);
+    if (!mountedRef.current || controller.signal.aborted) {
+      return;
+    }
+    if (!shiftsRes.ok) {
+      if (shiftsRes.error.code !== 'ABORTED') {
+        setErrorMsg(shiftsRes.error.message);
+      }
+      setLoading(false);
+      return;
+    }
+
+    const nextShiftsById = new Map(shiftsRes.value.map((s) => [s.id, s]));
+
+    setProfiles(profRes.value);
+    setDepartments(deptRes.value);
+    setUnavailabilities(unavailRes.value);
+    setSwaps(swapRes.value);
+    setShiftsById(nextShiftsById);
+
+    const pendingSwaps = swapRes.value.filter((s) => s.status === 'pending_manager');
+    const pendingUnavailsForPlan = unavailRes.value.filter((u) => u.status === 'pending');
+    const plan = buildShiftFetchPlan({
+      pendingSwaps,
+      pendingUnavails: pendingUnavailsForPlan,
+      shiftsById: nextShiftsById,
+    });
+
+    if (plan.employeeIds.length > 0 && plan.ranges.length > 0) {
+      const rangeResults = await Promise.all(
+        plan.ranges.map((r) =>
+          listShiftsForEmployeesInRange(
+            plan.employeeIds,
+            toRomeIsoTimestamp(r.startDate, '00:00'),
+            toRomeIsoTimestamp(addDaysIso(r.endDate, 1), '00:00'),
+            controller.signal,
+          ),
+        ),
+      );
+
       if (!mountedRef.current || controller.signal.aborted) {
         return;
       }
-      if (shiftsRes.ok) {
-        setShiftsById(new Map(shiftsRes.value.map((s) => [s.id, s])));
+
+      const abortedAux = rangeResults.some(
+        (res) => !res.ok && res.error.code === 'ABORTED',
+      );
+      if (abortedAux) {
+        return;
       }
+
+      const allAuxOk = rangeResults.every((res) => res.ok);
+      if (allAuxOk) {
+        const merged = new Map<string, Shift>();
+        for (const res of rangeResults) {
+          if (res.ok) {
+            for (const s of res.value) {
+              merged.set(s.id, s);
+            }
+          }
+        }
+        setExtendedShifts([...merged.values()]);
+        setLoadedRanges(plan.ranges);
+      } else {
+        setExtendedShifts([]);
+        setLoadedRanges([]);
+      }
+    } else {
+      setExtendedShifts([]);
+      setLoadedRanges([]);
     }
+
     setLoading(false);
   }, []);
 
@@ -102,8 +194,36 @@ export function ManagerRequestsView({
     };
   }, [loadData, refreshToken]);
 
+  const profilesById = useMemo(
+    () => new Map(profiles.map((p) => [p.id, p])),
+    [profiles],
+  );
+
+  const departmentsById = useMemo(
+    () => new Map(departments.map((d) => [d.id, d])),
+    [departments],
+  );
+
+  const allShifts = useMemo(() => {
+    const merged = new Map<string, Shift>();
+    for (const s of extendedShifts) {
+      merged.set(s.id, s);
+    }
+    for (const s of shiftsById.values()) {
+      if (!merged.has(s.id)) {
+        merged.set(s.id, s);
+      }
+    }
+    return [...merged.values()];
+  }, [extendedShifts, shiftsById]);
+
+  const approvedUnavailabilities = useMemo(
+    () => unavailabilities.filter((u) => u.status === 'approved'),
+    [unavailabilities],
+  );
+
   const nameOf = (id: string | null) =>
-    (id ? profiles.find((p) => p.id === id)?.fullName : null) ?? 'Non assegnato';
+    (id ? profilesById.get(id)?.fullName : null) ?? 'Non assegnato';
 
   const formatShiftRef = (shiftId: string | null) => {
     if (!shiftId) return null;
@@ -230,50 +350,65 @@ export function ManagerRequestsView({
                 />
               ) : (
                 <div className="list-stack">
-                  {pendingManagerSwaps.map((sw) => (
-                    <div key={sw.id} className="item-card">
-                      <div className="item-card-row">
-                        <div>
-                          <div style={{ fontWeight: 600 }}>
-                            {nameOf(sw.requesterId)} → {nameOf(sw.targetEmployeeId)}
-                          </div>
-                          <div className="mono" style={{ fontSize: 12, marginTop: 4 }}>
-                            Turno ceduto: {formatShiftRef(sw.shiftId)}
-                            {sw.targetShiftId
-                              ? ` ↔ Cambio con: ${formatShiftRef(sw.targetShiftId)}`
-                              : ' (Cessione singola)'}
-                          </div>
-                          {sw.note ? (
-                            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
-                              Nota: {sw.note}
+                  {pendingManagerSwaps.map((sw) => {
+                    const swapEvaluation = evaluateManagerSwapReview({
+                      swap: sw,
+                      shiftsById,
+                      profilesById,
+                      allShifts,
+                      approvedUnavailabilities,
+                      loadedRanges,
+                    });
+                    return (
+                      <div key={sw.id} className="item-card">
+                        <div className="item-card-row">
+                          <div>
+                            <div style={{ fontWeight: 600 }}>
+                              {nameOf(sw.requesterId)} → {nameOf(sw.targetEmployeeId)}
                             </div>
-                          ) : null}
+                            <div className="mono" style={{ fontSize: 12, marginTop: 4 }}>
+                              Turno ceduto: {formatShiftRef(sw.shiftId)}
+                              {sw.targetShiftId
+                                ? ` ↔ Cambio con: ${formatShiftRef(sw.targetShiftId)}`
+                                : ' (Cessione singola)'}
+                            </div>
+                            {sw.note ? (
+                              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
+                                Nota: {sw.note}
+                              </div>
+                            ) : null}
+                          </div>
+                          <div style={{ display: 'flex', gap: 8 }}>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => {
+                                setReviewError(null);
+                                setReviewTarget({ kind: 'swap', item: sw, decision: 'rejected' });
+                              }}
+                            >
+                              Rifiuta
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() => {
+                                setReviewError(null);
+                                setReviewTarget({ kind: 'swap', item: sw, decision: 'approved' });
+                              }}
+                            >
+                              Approva cambio
+                            </button>
+                          </div>
                         </div>
-                        <div style={{ display: 'flex', gap: 8 }}>
-                          <button
-                            type="button"
-                            className="btn btn-danger btn-sm"
-                            onClick={() => {
-                              setReviewError(null);
-                              setReviewTarget({ kind: 'swap', item: sw, decision: 'rejected' });
-                            }}
-                          >
-                            Rifiuta
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-primary btn-sm"
-                            onClick={() => {
-                              setReviewError(null);
-                              setReviewTarget({ kind: 'swap', item: sw, decision: 'approved' });
-                            }}
-                          >
-                            Approva cambio
-                          </button>
-                        </div>
+                        <ManagerSwapPreviewBox
+                          evaluation={swapEvaluation}
+                          requesterName={nameOf(sw.requesterId)}
+                          targetName={nameOf(sw.targetEmployeeId)}
+                        />
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -293,60 +428,72 @@ export function ManagerRequestsView({
                 />
               ) : (
                 <div className="list-stack">
-                  {pendingUnavails.map((u) => (
-                    <div key={u.id} className="item-card">
-                      <div className="item-card-row">
-                        <div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <strong>{nameOf(u.employeeId)}</strong>
-                            <Badge tone="accent">{u.kind}</Badge>
-                          </div>
-                          <div className="mono" style={{ fontSize: 12, marginTop: 4 }}>
-                            {formatIsoDateShort(u.startDate)}
-                            {u.endDate !== u.startDate
-                              ? ` – ${formatIsoDateShort(u.endDate)}`
-                              : ''}
-                            {u.startTime && u.endTime ? ` · ${u.startTime}–${u.endTime}` : ' · Giornata intera'}
-                          </div>
-                          {u.reason ? (
-                            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
-                              {u.reason}
+                  {pendingUnavails.map((u) => {
+                    const unavailEvaluation = evaluateManagerUnavailabilityReview({
+                      unavailability: u,
+                      employee: profilesById.get(u.employeeId),
+                      profilesById,
+                      departmentsById,
+                      allShifts,
+                      allUnavailabilities: unavailabilities,
+                      loadedRanges,
+                    });
+                    return (
+                      <div key={u.id} className="item-card">
+                        <div className="item-card-row">
+                          <div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <strong>{nameOf(u.employeeId)}</strong>
+                              <Badge tone="accent">{u.kind}</Badge>
                             </div>
-                          ) : null}
+                            <div className="mono" style={{ fontSize: 12, marginTop: 4 }}>
+                              {formatIsoDateShort(u.startDate)}
+                              {u.endDate !== u.startDate
+                                ? ` – ${formatIsoDateShort(u.endDate)}`
+                                : ''}
+                              {u.startTime && u.endTime ? ` · ${u.startTime}–${u.endTime}` : ' · Giornata intera'}
+                            </div>
+                            {u.reason ? (
+                              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
+                                {u.reason}
+                              </div>
+                            ) : null}
+                          </div>
+                          <div style={{ display: 'flex', gap: 8 }}>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => {
+                                setReviewError(null);
+                                setReviewTarget({
+                                  kind: 'unavailability',
+                                  item: u,
+                                  decision: 'rejected',
+                                });
+                              }}
+                            >
+                              Rifiuta
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() => {
+                                setReviewError(null);
+                                setReviewTarget({
+                                  kind: 'unavailability',
+                                  item: u,
+                                  decision: 'approved',
+                                });
+                              }}
+                            >
+                              Approva
+                            </button>
+                          </div>
                         </div>
-                        <div style={{ display: 'flex', gap: 8 }}>
-                          <button
-                            type="button"
-                            className="btn btn-danger btn-sm"
-                            onClick={() => {
-                              setReviewError(null);
-                              setReviewTarget({
-                                kind: 'unavailability',
-                                item: u,
-                                decision: 'rejected',
-                              });
-                            }}
-                          >
-                            Rifiuta
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-primary btn-sm"
-                            onClick={() => {
-                              setReviewError(null);
-                              setReviewTarget({
-                                kind: 'unavailability',
-                                item: u,
-                                decision: 'approved',
-                              });
-                            }}
-                          >
-                            Approva
-                          </button>
-                        </div>
+                        <ManagerUnavailabilityPreviewBox evaluation={unavailEvaluation} />
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

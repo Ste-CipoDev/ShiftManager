@@ -57,6 +57,7 @@ export interface EvaluateIncomingSwapParams {
   readonly approvedUnavailabilities: readonly Unavailability[];
   readonly loadedWeekMondays: readonly string[];
   readonly nowMs?: number;
+  readonly allowPastShift?: boolean;
 }
 
 export interface ColleagueSwapPreview {
@@ -104,6 +105,7 @@ export function evaluateIncomingSwapForEmployee(
     approvedUnavailabilities,
     loadedWeekMondays,
     nowMs = Date.now(),
+    allowPastShift = false,
   } = params;
 
   const isOneToOne = outgoingShift !== null && outgoingShift !== undefined;
@@ -170,7 +172,7 @@ export function evaluateIncomingSwapForEmployee(
     };
   }
 
-  if (Date.parse(incomingShift.startsAt) <= nowMs) {
+  if (!allowPastShift && Date.parse(incomingShift.startsAt) <= nowMs) {
     return {
       severity: 'info',
       isOneToOne,

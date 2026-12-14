@@ -707,6 +707,51 @@ button {
   gap: 8px;
 }
 
+.review-preview-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 2px;
+}
+
+@media (min-width: 640px) {
+  .review-preview-split {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.review-preview-side {
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background-color: rgba(11, 15, 20, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.review-preview-side-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.review-preview-side-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+}
+
+.review-preview-more {
+  font-style: italic;
+  opacity: 0.85;
+}
+
 /* --- Toolbar & Tabs --- */
 .toolbar {
   display: flex;
