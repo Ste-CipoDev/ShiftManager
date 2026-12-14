@@ -44,6 +44,7 @@ Registro permanente e append-only delle decisioni, analisi, valutazioni, impleme
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | — | 2026-12-13 | — | `AGENTS.md`, `PRD.md`, `MEMORY.md`, `STATUS.md` | Inizializzazione ShiftManager Agent Council e snapshot iniziale | — | APPROVATO (Avvio Sez. 8) | — | `AGENT_COUNCIL_LOG.md` | N/A (solo doc) | N/A (nessun codice) | `1cbe5f2` (preesistente) | COMPLETATO |
 | SM-001 | 2026-12-13 | `council-researcher` | `PRD.md`, `supabase/schema.sql`, `ShiftModal.tsx`, `ManagerPlannerView.tsx`, `dates.ts` | Anteprima live ore settimanali e pre-verifica vincoli (`overlap`, riposo `minRestHours`, assenze/permessi, tetto ore) in `ShiftModal` | `council-evaluator` (`9f877c5c`) | APPROVATO con modifiche vincolanti (no Sez. 6) | `council-developer` (`680d1b1f`) | `web/src/lib/shiftChecks.ts`, `web/src/lib/shiftChecks.test.ts`, `web/src/components/ShiftModal.tsx`, `web/src/views/ManagerPlannerView.tsx`, `web/src/index.css` | `verify-web.ps1`: `tsc` 0 err, `vitest` 4/4 file 26/26 test, `vite build` 2.97s; OneDrive pulito | `cipo-audit`: `GO CON RISERVE` (0 `FAIL` introdotti; 3 vuln. preesistenti lockfile + verifiche esterne) | `feature/SM-001-anteprima-vincoli-modale` (`37f0a2b` + log) | COMPLETATO |
+| SM-002 | 2026-12-14 | `council-researcher` (`8183d77a`) | `7shifts.com`, `deputy.com`, `wheniwork.com`, `PRD.md`, `schema.sql`, `EmployeeRequestsView.tsx`, `EmployeeHomeView.tsx`, `SwapProposalModal.tsx`, `shiftChecks.ts`, `shifts.ts` | Pre-verifica non bloccante compatibilità e impatto ore su Bacheca team, Proposte ricevute e `SwapProposalModal` (+ fix finestra `EmployeeHomeView`) | `council-evaluator` (`7fb7d936`) | APPROVATO con modifiche vincolanti (no Sez. 6) | `council-developer` (`cfed6b3d`) | `web/src/lib/shiftChecks.ts`, `web/src/lib/swapChecks.ts`, `web/src/lib/swapChecks.test.ts`, `web/src/services/shifts.ts`, `web/src/components/SwapPreviewCard.tsx`, `web/src/components/SwapProposalModal.tsx`, `web/src/views/EmployeeHomeView.tsx`, `web/src/views/EmployeeRequestsView.tsx`, `web/src/index.css` | `verify-web.ps1`: `tsc` 0 err, `vitest` 5/5 file 35/35 test, `vite build` 2.97s; OneDrive pulito | `cipo-audit`: `PASS` codice/privacy RLS/TS strict/XSS/segreti (`DA VERIFICARE (Esterno)` runtime Supabase/Vercel) | `feature/SM-002-preverifica-scambi-dipendente` (`2849fbb` + log) | COMPLETATO |
 
 ---
 
@@ -68,6 +69,24 @@ Registro permanente e append-only delle decisioni, analisi, valutazioni, impleme
 - **GitHub:** Branch `feature/SM-001-anteprima-vincoli-modale`, commit codice `37f0a2b75853e6785d24b3ef91ad6503609d9410` (`feat: [SM-001] aggiunta anteprima live ore settimanali e vincoli nel modale turno`), push confermato su `origin/feature/SM-001-anteprima-vincoli-modale`.
 - **Stato:** `COMPLETATO`
 
+### SM-002 — Pre-verifica compatibilità e impatto ore su Scambi Turno e Bacheca Dipendente
+
+- **Ciclo:** `SM-002` (`2026-12-14`)
+- **Proposta:** Estensione ai flussi self-service del Dipendente (`Bacheca team`, `Proposte ricevute` e `SwapProposalModal`) di una pre-verifica informativa non bloccante su compatibilità e monte ore settimanale, superando anche il limite alle 2 settimane di `EmployeeHomeView` per proposte 1:1.
+- **Ricerca (`council-researcher` `8183d77a`):** Riferimenti operativi da `7shifts.com`, `deputy.com`, `wheniwork.com` incrociati con `PRD.md`, `supabase/schema.sql`, `EmployeeRequestsView.tsx`, `EmployeeHomeView.tsx`, `SwapProposalModal.tsx`, `shiftChecks.ts`, `dates.ts`, `shifts.ts`.
+- **Valutazione (`council-evaluator` `7fb7d936`):** `APPROVATA` con modifiche vincolanti (nessuna ricaduta in Sezione 6): estrazione di `evaluateCandidateShiftAssignment` in `shiftChecks.ts` per azzerare duplicazioni con `swapChecks.ts`; aggiunta di `listEmployeeShiftsInRange` su indice `(employee_id, starts_at)` (finestra max 56 giorni da `currentMonday`, degradazione graceful a `info`); calcolo esatto scambi 1:1 stessa settimana vs settimane ISO diverse (esclusione `outgoingShift.id`); privacy RLS rigorosa sui colleghi (solo overlap certo + riposo `< 11h` sui turni visibili, mai soglie/assenze altrui); deduplicazione fetch settimane e unione turni in `EmployeeHomeView.tsx`; gestione errore su `listShiftsByIds` in `EmployeeRequestsView.tsx`; pulsanti di azione mai disabilitati. Autorizzato dal Supervisor prima dell'implementazione.
+- **Implementazione (`council-developer` `cfed6b3d`):**
+  - `web/src/lib/shiftChecks.ts`: estratto `evaluateCandidateShiftAssignment`, `computeWeekHours`, `roundHours2`, `floorHours1`, `resolveOverallSeverity`.
+  - `web/src/lib/swapChecks.ts` (`402` righe) + `web/src/lib/swapChecks.test.ts` (`424` righe, `9` test): `evaluateIncomingSwapForEmployee` e `evaluateColleagueSwapPreview` (`strict: true`, zero `any`, zero `as T`).
+  - `web/src/services/shifts.ts`: aggiunta `listEmployeeShiftsInRange(employeeId, rangeStartIso, rangeEndIso, signal)`.
+  - `web/src/components/SwapPreviewCard.tsx` (`144` righe) + `web/src/components/SwapProposalModal.tsx` + `web/src/index.css`: banner `Obsidian Ops` (`aria-live="polite"`, `mono tabular`, `lucide-react`, zero emoji), ordinamento cronologico `colleagueShifts`, anteprime `direct_transfer` e `one_to_one` con nota privacy RLS, submit sempre attivo.
+  - `web/src/views/EmployeeHomeView.tsx`: deduplicazione `distinctWeeks`, `mergedTeamShifts` (`upcomingPool` + `weekShifts`), `loadedWeekMondays`, passaggio `profile` e `approvedUnavailabilities` a `SwapProposalModal`.
+  - `web/src/views/EmployeeRequestsView.tsx`: controllo errore `listShiftsByIds`, fetch `listEmployeeShiftsInRange` su finestra max 56 giorni con fallback `info`, `IncomingSwapPreviewBox` su `Proposte ricevute` e `Bacheca team`, pulsanti `Rifiuta` / `Accetta proposta` / `Mi propongo` sempre attivi.
+- **Verifiche (`scripts/verify-web.ps1` contro-verificato dal Supervisor):** ExitCode `0`, `tsc --noEmit` (`0` errori), `vitest run` (`5/5` file, `35/35` test superati: `9` nuovi in `swapChecks.test.ts` + `13` in `shiftChecks.test.ts` + `13` preesistenti), `vite build` (`2.97s`), igiene OneDrive verificata (`web/node_modules=False`, `web/dist=False`, `web/dist-ssr=False`), `STATUS.md` intatto.
+- **Audit (`cipo-audit`):** `PASS` su TS strict, XSS, segreti, privacy RLS colleghi, `AbortSignal` e zero nuove dipendenze; `DA VERIFICARE (Esterno)` su runtime Supabase/Vercel e 3 vulnerabilità preesistenti nel lockfile non toccato.
+- **GitHub:** Branch `feature/SM-002-preverifica-scambi-dipendente` (diramato da `feature/SM-001-anteprima-vincoli-modale` a `f3132cc`), commit codice `2849fbb88635334cdc7a51bda7e1c0a3e07b8281` (`feat: [SM-002] aggiunta pre-verifica compatibilita e ore su scambi turno e bacheca`), pushato su `origin/feature/SM-002-preverifica-scambi-dipendente`.
+- **Stato:** `COMPLETATO`
+
 ---
 
 ## Backlog / Proposte Rimandate
@@ -81,4 +100,5 @@ Registro permanente e append-only delle decisioni, analisi, valutazioni, impleme
 | Ciclo | Avvio | Chiusura | Esito / Stato | Commit |
 |---|---|---|---|---|
 | `SM-001` | `2026-12-13T23:55:34+01:00` | `2026-12-14T00:02:47+01:00` | `COMPLETATO` | `37f0a2b75853e6785d24b3ef91ad6503609d9410` + `e5d1bc1a7e1036b833380b90f7459878df779d8d` |
-| `SM-002` | `2026-12-14T00:55:34+01:00` *(pianificato minimo)* | — | `IN ATTESA FINESTRA 60 MIN` | — |
+| `SM-002` | `2026-12-14T00:55:46+01:00` | `2026-12-14T01:04:31+01:00` | `COMPLETATO` | `2849fbb88635334cdc7a51bda7e1c0a3e07b8281` (+ log su `feature/SM-002-preverifica-scambi-dipendente`) |
+| `SM-003` | `2026-12-14T01:55:46+01:00` *(pianificato minimo)* | — | `IN ATTESA FINESTRA 60 MIN` | — |
