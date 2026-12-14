@@ -120,6 +120,14 @@ export function mapUnknownError(error: unknown, fallback = 'Operazione non riusc
       );
     }
 
+    if (combined.includes('unavailabilities_max_span')) {
+      return makeError(
+        'VALIDATION',
+        "L'intervallo tra data di inizio e fine non può superare 60 giorni (massimo 61 giorni di calendario).",
+        rawMsg,
+      );
+    }
+
     if (combined.includes('REVIEW_NOTE_REQUIRED')) {
       return makeError(
         'REVIEW_NOTE_REQUIRED',

@@ -32,4 +32,13 @@ describe('mapUnknownError', () => {
     expect(mapUnknownError(new DOMException('Timeout', 'TimeoutError')).code).toBe('TIMEOUT');
     expect(mapUnknownError(new DOMException('Aborted', 'AbortError')).code).toBe('ABORTED');
   });
+
+  it('mappa il vincolo check unavailabilities_max_span a VALIDATION', () => {
+    const err = mapUnknownError({
+      code: '23514',
+      message: 'new row for relation "unavailabilities" violates check constraint "unavailabilities_max_span"',
+    });
+    expect(err.code).toBe('VALIDATION');
+    expect(err.message).toContain('60 giorni');
+  });
 });

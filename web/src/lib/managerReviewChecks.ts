@@ -1,12 +1,20 @@
 import {
   addDaysIso,
+  diffDaysIso,
   formatRomeDateKey,
   getIsoWeekMonday,
+  isDatePeriodCovered,
+  isValidDateIso,
+  isValidTimeHm,
   shiftDurationHours,
-  toRomeIsoTimestamp,
+  type DateIsoRange,
 } from './dates';
 import { computeWeekHours, roundHours2, type ShiftCheckSeverity } from './shiftChecks';
 import { evaluateIncomingSwapForEmployee, type IncomingSwapEvaluation } from './swapChecks';
+import {
+  doUnavailabilitiesOverlap,
+  findConflictingShiftsForUnavailability,
+} from './unavailabilityChecks';
 import type {
   Department,
   Profile,
@@ -15,10 +23,7 @@ import type {
   Unavailability,
 } from '../types/domain';
 
-export interface DateIsoRange {
-  readonly startDate: string;
-  readonly endDate: string;
-}
+export { isDatePeriodCovered, type DateIsoRange } from './dates';
 
 export interface ShiftFetchPlan {
   readonly employeeIds: readonly string[];
@@ -95,8 +100,6 @@ export interface EvaluateManagerUnavailabilityReviewParams {
   readonly loadedRanges: readonly DateIsoRange[];
 }
 
-const DATE_ISO_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const TIME_HM_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const MAX_CHUNK_DAYS = 65;
 const COALESCE_GAP_DAYS = 3;
 const DEFAULT_MAX_RANGES = 6;
@@ -112,37 +115,6 @@ function maxSeverity(a: ShiftCheckSeverity, b: ShiftCheckSeverity): ShiftCheckSe
   return SEVERITY_RANK[a] >= SEVERITY_RANK[b] ? a : b;
 }
 
-function isValidDateIso(value: string): boolean {
-  if (!DATE_ISO_PATTERN.test(value)) {
-    return false;
-  }
-  const parts = value.split('-').map(Number);
-  const y = parts[0];
-  const m = parts[1];
-  const d = parts[2];
-  if (y === undefined || m === undefined || d === undefined) {
-    return false;
-  }
-  const utc = new Date(Date.UTC(y, m - 1, d));
-  return utc.getUTCFullYear() === y && utc.getUTCMonth() === m - 1 && utc.getUTCDate() === d;
-}
-
-function isValidTimeHm(value: string): boolean {
-  return TIME_HM_PATTERN.test(value);
-}
-
-function parseUtcDateMs(dateIso: string): number {
-  const parts = dateIso.split('-').map(Number);
-  const y = parts[0] ?? 1970;
-  const m = parts[1] ?? 1;
-  const d = parts[2] ?? 1;
-  return Date.UTC(y, m - 1, d);
-}
-
-function diffDaysIso(startDate: string, endDate: string): number {
-  return Math.round((parseUtcDateMs(endDate) - parseUtcDateMs(startDate)) / 86_400_000);
-}
-
 function hasValidShiftBounds(shift: Shift | null | undefined): shift is Shift {
   if (!shift) {
     return false;
@@ -150,36 +122,6 @@ function hasValidShiftBounds(shift: Shift | null | undefined): shift is Shift {
   const startMs = Date.parse(shift.startsAt);
   const endMs = Date.parse(shift.endsAt);
   return Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs;
-}
-
-function isIntervalCoveredByRanges(
-  requiredStart: string,
-  requiredEnd: string,
-  loadedRanges: readonly DateIsoRange[],
-): boolean {
-  if (requiredEnd < requiredStart || loadedRanges.length === 0) {
-    return false;
-  }
-  const sorted = [...loadedRanges]
-    .filter((r) => isValidDateIso(r.startDate) && isValidDateIso(r.endDate) && r.endDate >= r.startDate)
-    .sort((a, b) => a.startDate.localeCompare(b.startDate));
-
-  let coveredEnd: string | null = null;
-  for (const r of sorted) {
-    if (coveredEnd === null) {
-      if (r.startDate <= requiredStart) {
-        coveredEnd = r.endDate;
-      }
-    } else if (r.startDate <= addDaysIso(coveredEnd, 1)) {
-      if (r.endDate > coveredEnd) {
-        coveredEnd = r.endDate;
-      }
-    }
-    if (coveredEnd !== null && coveredEnd >= requiredEnd) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /**
@@ -280,22 +222,7 @@ export function isIsoWeekCovered(
   if (!isValidDateIso(weekMonday)) {
     return false;
   }
-  return isIntervalCoveredByRanges(
-    addDaysIso(weekMonday, -1),
-    addDaysIso(weekMonday, 7),
-    loadedRanges,
-  );
-}
-
-export function isDatePeriodCovered(
-  startDate: string,
-  endDate: string,
-  loadedRanges: readonly DateIsoRange[],
-): boolean {
-  if (!isValidDateIso(startDate) || !isValidDateIso(endDate) || endDate < startDate) {
-    return false;
-  }
-  return isIntervalCoveredByRanges(addDaysIso(startDate, -1), endDate, loadedRanges);
+  return isDatePeriodCovered(weekMonday, addDaysIso(weekMonday, 7), loadedRanges);
 }
 
 /**
@@ -523,7 +450,7 @@ export function evaluateManagerUnavailabilityReview(
 
   const issues: ManagerReviewIssue[] = [];
   const inLoadedWindow = isDatePeriodCovered(u.startDate, u.endDate, loadedRanges);
-  const conflictingShifts: Shift[] = [];
+  let conflictingShifts: readonly Shift[] = [];
 
   if (!inLoadedWindow) {
     issues.push({
@@ -533,37 +460,7 @@ export function evaluateManagerUnavailabilityReview(
         'Turni del periodo fuori dalla finestra caricata: il database verificherà eventuali conflitti all’approvazione.',
     });
   } else {
-    const isHourlySlot = u.startTime !== null && u.endTime !== null;
-    const permStartMs =
-      isHourlySlot && u.startTime !== null
-        ? Date.parse(toRomeIsoTimestamp(u.startDate, u.startTime))
-        : NaN;
-    const permEndMs =
-      isHourlySlot && u.endTime !== null
-        ? Date.parse(toRomeIsoTimestamp(u.startDate, u.endTime))
-        : NaN;
-
-    for (const shift of allShifts) {
-      if (shift.employeeId !== u.employeeId || !hasValidShiftBounds(shift)) {
-        continue;
-      }
-
-      if (!isHourlySlot) {
-        const shiftStartDate = formatRomeDateKey(shift.startsAt);
-        const shiftEndDate = formatRomeDateKey(new Date(Date.parse(shift.endsAt) - 1));
-        if (shiftStartDate <= u.endDate && shiftEndDate >= u.startDate) {
-          conflictingShifts.push(shift);
-        }
-      } else if (Number.isFinite(permStartMs) && Number.isFinite(permEndMs)) {
-        const shiftStartMs = Date.parse(shift.startsAt);
-        const shiftEndMs = Date.parse(shift.endsAt);
-        if (shiftStartMs < permEndMs && permStartMs < shiftEndMs) {
-          conflictingShifts.push(shift);
-        }
-      }
-    }
-
-    conflictingShifts.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+    conflictingShifts = findConflictingShiftsForUnavailability(u, allShifts);
 
     if (conflictingShifts.length > 0) {
       issues.push({
@@ -585,13 +482,6 @@ export function evaluateManagerUnavailabilityReview(
     if (other.status !== 'approved' && other.status !== 'pending') {
       continue;
     }
-    if (
-      !isValidDateIso(other.startDate) ||
-      !isValidDateIso(other.endDate) ||
-      other.endDate < other.startDate
-    ) {
-      continue;
-    }
     const colleague = profilesById.get(other.employeeId);
     if (!colleague || !colleague.isActive) {
       continue;
@@ -599,22 +489,8 @@ export function evaluateManagerUnavailabilityReview(
     if (hasDepartmentScope && colleague.departmentId !== employee.departmentId) {
       continue;
     }
-    if (!(other.startDate <= u.endDate && other.endDate >= u.startDate)) {
+    if (!doUnavailabilitiesOverlap(u, other)) {
       continue;
-    }
-
-    if (
-      u.startTime !== null &&
-      u.endTime !== null &&
-      other.startTime !== null &&
-      other.endTime !== null
-    ) {
-      if (!isValidTimeHm(other.startTime) || !isValidTimeHm(other.endTime)) {
-        continue;
-      }
-      if (!(other.startTime < u.endTime && u.startTime < other.endTime)) {
-        continue;
-      }
     }
 
     concurrentAbsences.push({

@@ -130,4 +130,52 @@ describe('validation decoders', () => {
     });
     expect(valid).toBeNull();
   });
+
+  it('valida formato calendario, orari HH:MM e limite esatto 60 vs 61 giorni di span', () => {
+    expect(
+      validateUnavailabilityInput({
+        kind: 'ferie',
+        startDate: '2026-02-30',
+        endDate: '2026-03-01',
+        useTimeSlot: false,
+        startTime: '09:00',
+        endTime: '12:00',
+      })?.code,
+    ).toBe('VALIDATION');
+
+    expect(
+      validateUnavailabilityInput({
+        kind: 'permesso',
+        startDate: '2026-12-11',
+        endDate: '2026-12-11',
+        useTimeSlot: true,
+        startTime: '25:00',
+        endTime: '26:00',
+      })?.code,
+    ).toBe('VALIDATION');
+
+    // Esattamente 60 giorni di differenza (61 giorni di calendario): valido
+    expect(
+      validateUnavailabilityInput({
+        kind: 'ferie',
+        startDate: '2026-01-01',
+        endDate: '2026-03-02',
+        useTimeSlot: false,
+        startTime: '09:00',
+        endTime: '12:00',
+      }),
+    ).toBeNull();
+
+    // 61 giorni di differenza (62 giorni di calendario): rifiutato
+    expect(
+      validateUnavailabilityInput({
+        kind: 'ferie',
+        startDate: '2026-01-01',
+        endDate: '2026-03-03',
+        useTimeSlot: false,
+        startTime: '09:00',
+        endTime: '12:00',
+      })?.code,
+    ).toBe('VALIDATION');
+  });
 });

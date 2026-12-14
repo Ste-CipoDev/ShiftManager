@@ -177,6 +177,95 @@ export function computeEmployeeWeekHours(
   return Math.round(total * 100) / 100;
 }
 
+export interface DateIsoRange {
+  readonly startDate: string;
+  readonly endDate: string;
+}
+
+const DATE_ISO_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_HM_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
+export function isValidDateIso(value: string): boolean {
+  if (!DATE_ISO_PATTERN.test(value)) {
+    return false;
+  }
+  const parts = value.split('-').map(Number);
+  const y = parts[0];
+  const m = parts[1];
+  const d = parts[2];
+  if (y === undefined || m === undefined || d === undefined) {
+    return false;
+  }
+  const utc = new Date(Date.UTC(y, m - 1, d));
+  return utc.getUTCFullYear() === y && utc.getUTCMonth() === m - 1 && utc.getUTCDate() === d;
+}
+
+export function isValidTimeHm(value: string): boolean {
+  return TIME_HM_PATTERN.test(value);
+}
+
+function parseUtcDateMs(dateIso: string): number {
+  const parts = dateIso.split('-').map(Number);
+  const y = parts[0] ?? 1970;
+  const m = parts[1] ?? 1;
+  const d = parts[2] ?? 1;
+  return Date.UTC(y, m - 1, d);
+}
+
+export function diffDaysIso(startDate: string, endDate: string): number {
+  return Math.round((parseUtcDateMs(endDate) - parseUtcDateMs(startDate)) / 86_400_000);
+}
+
+export function isDatePeriodCovered(
+  startDate: string,
+  endDate: string,
+  loadedRanges: readonly DateIsoRange[],
+): boolean {
+  if (
+    !isValidDateIso(startDate) ||
+    !isValidDateIso(endDate) ||
+    endDate < startDate ||
+    loadedRanges.length === 0
+  ) {
+    return false;
+  }
+
+  const requiredStart = addDaysIso(startDate, -1);
+  const sorted = [...loadedRanges]
+    .filter((r) => isValidDateIso(r.startDate) && isValidDateIso(r.endDate) && r.endDate >= r.startDate)
+    .sort((a, b) => a.startDate.localeCompare(b.startDate));
+
+  let coveredEnd: string | null = null;
+  for (const r of sorted) {
+    if (coveredEnd === null) {
+      if (r.startDate <= requiredStart) {
+        coveredEnd = r.endDate;
+      }
+    } else if (r.startDate <= addDaysIso(coveredEnd, 1)) {
+      if (r.endDate > coveredEnd) {
+        coveredEnd = r.endDate;
+      }
+    }
+    if (coveredEnd !== null && coveredEnd >= endDate) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function formatMinutesLabel(minutes: number): string {
+  const safeMinutes = Number.isFinite(minutes) ? Math.max(0, Math.round(minutes)) : 0;
+  const hours = Math.floor(safeMinutes / 60);
+  const mins = safeMinutes % 60;
+  if (hours === 0) {
+    return `${mins} min`;
+  }
+  if (mins === 0) {
+    return `${hours}h`;
+  }
+  return `${hours}h ${mins}min`;
+}
+
 export function formatHours(hours: number): string {
   return Number.isInteger(hours) ? `${hours}h` : `${hours.toFixed(1)}h`;
 }

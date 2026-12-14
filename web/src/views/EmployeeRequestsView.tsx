@@ -2,13 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import {
   addDaysIso,
+  diffDaysIso,
   formatIsoDateShort,
   formatRomeDateKey,
   formatRomeTime,
   getIsoWeekMonday,
+  isDatePeriodCovered,
+  isValidDateIso,
   toRomeIsoTimestamp,
+  type DateIsoRange,
 } from '../lib/dates';
 import { evaluateIncomingSwapForEmployee } from '../lib/swapChecks';
+import { MAX_UNAVAILABILITY_SPAN_DAYS } from '../lib/validation';
 import { listEmployeeShiftsInRange, listShiftsByIds } from '../services/shifts';
 import {
   cancelShiftSwapRequest,
@@ -49,6 +54,20 @@ function buildContiguousWeekMondays(minMonday: string, maxMonday: string): reado
   return weeks;
 }
 
+function mergeUniqueShifts(base: readonly Shift[], incoming: readonly Shift[]): readonly Shift[] {
+  if (incoming.length === 0) {
+    return base;
+  }
+  const byId = new Map<string, Shift>();
+  for (const shift of base) {
+    byId.set(shift.id, shift);
+  }
+  for (const shift of incoming) {
+    byId.set(shift.id, shift);
+  }
+  return [...byId.values()];
+}
+
 export function EmployeeRequestsView({
   profile,
   refreshToken,
@@ -75,6 +94,11 @@ export function EmployeeRequestsView({
   const [editingUnavail, setEditingUnavail] = useState<Unavailability | null>(null);
   const [modalBusy, setModalBusy] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
+  const [modalShifts, setModalShifts] = useState<readonly Shift[]>([]);
+  const [modalLoadedRanges, setModalLoadedRanges] = useState<readonly DateIsoRange[]>([]);
+  const [modalShiftsLoading, setModalShiftsLoading] = useState(false);
+  const [modalShiftsFetchError, setModalShiftsFetchError] = useState(false);
+  const [modalPeriod, setModalPeriod] = useState<DateIsoRange | null>(null);
 
   const mountedRef = useRef(true);
   const controllerRef = useRef<AbortController | null>(null);
@@ -200,6 +224,9 @@ export function EmployeeRequestsView({
         setLoadedWeekMondays([]);
       }
     }
+    setModalShifts([]);
+    setModalLoadedRanges([]);
+    setModalShiftsFetchError(false);
     setLoading(false);
   }, [profile.id]);
 
@@ -211,6 +238,93 @@ export function EmployeeRequestsView({
       controllerRef.current?.abort();
     };
   }, [loadData, refreshToken]);
+
+  const baseLoadedRanges = useMemo<readonly DateIsoRange[]>(() => {
+    if (loadedWeekMondays.length === 0) {
+      return [];
+    }
+    const minMonday = loadedWeekMondays[0];
+    const maxMonday = loadedWeekMondays[loadedWeekMondays.length - 1];
+    if (!minMonday || !maxMonday) {
+      return [];
+    }
+    return [{ startDate: addDaysIso(minMonday, -1), endDate: addDaysIso(maxMonday, 7) }];
+  }, [loadedWeekMondays]);
+
+  const combinedModalShifts = useMemo(
+    () => mergeUniqueShifts(employeeShifts, modalShifts),
+    [employeeShifts, modalShifts],
+  );
+
+  const combinedModalLoadedRanges = useMemo<readonly DateIsoRange[]>(
+    () => [...baseLoadedRanges, ...modalLoadedRanges],
+    [baseLoadedRanges, modalLoadedRanges],
+  );
+
+  const handleModalPeriodChange = useCallback((startDate: string, endDate: string) => {
+    setModalPeriod((prev) =>
+      prev && prev.startDate === startDate && prev.endDate === endDate
+        ? prev
+        : { startDate, endDate },
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!unavailModalOpen || !modalPeriod) {
+      setModalShiftsLoading(false);
+      setModalShiftsFetchError(false);
+      return;
+    }
+
+    const { startDate, endDate } = modalPeriod;
+    if (
+      !isValidDateIso(startDate) ||
+      !isValidDateIso(endDate) ||
+      endDate < startDate ||
+      diffDaysIso(startDate, endDate) > MAX_UNAVAILABILITY_SPAN_DAYS ||
+      isDatePeriodCovered(startDate, endDate, combinedModalLoadedRanges)
+    ) {
+      setModalShiftsLoading(false);
+      setModalShiftsFetchError(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setModalShiftsLoading(true);
+    setModalShiftsFetchError(false);
+
+    const timerId = window.setTimeout(() => {
+      void (async () => {
+        const res = await listEmployeeShiftsInRange(
+          profile.id,
+          toRomeIsoTimestamp(addDaysIso(startDate, -1), '00:00'),
+          toRomeIsoTimestamp(addDaysIso(endDate, 1), '00:00'),
+          controller.signal,
+        );
+
+        if (!mountedRef.current || controller.signal.aborted) {
+          return;
+        }
+
+        setModalShiftsLoading(false);
+        if (res.ok) {
+          setModalShifts((prev) => mergeUniqueShifts(prev, res.value));
+          setModalLoadedRanges((prev) => [
+            ...prev,
+            { startDate: addDaysIso(startDate, -1), endDate },
+          ]);
+          setModalShiftsFetchError(false);
+        } else if (res.error.code !== 'ABORTED') {
+          setModalShiftsFetchError(true);
+        }
+      })();
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timerId);
+      controller.abort();
+    };
+  }, [unavailModalOpen, modalPeriod, profile.id, combinedModalLoadedRanges]);
 
   const nameOf = (id: string | null) =>
     (id ? members.find((m) => m.id === id)?.fullName : null) ?? 'Team';
@@ -665,6 +779,13 @@ export function EmployeeRequestsView({
         editing={editingUnavail}
         busy={modalBusy}
         errorMessage={modalError}
+        employeeId={profile.id}
+        existingUnavailabilities={unavailabilities}
+        employeeShifts={combinedModalShifts}
+        loadedRanges={combinedModalLoadedRanges}
+        shiftsLoading={modalShiftsLoading}
+        shiftsFetchError={modalShiftsFetchError}
+        onPeriodChange={handleModalPeriodChange}
         onClose={() => setUnavailModalOpen(false)}
         onSubmit={(payload) => void handleSaveUnavailability(payload)}
       />

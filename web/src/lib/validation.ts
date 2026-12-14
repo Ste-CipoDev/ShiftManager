@@ -1,3 +1,4 @@
+import { diffDaysIso, isValidDateIso, isValidTimeHm } from './dates';
 import { err, ok, type Result } from './result';
 import type {
   AppError,
@@ -379,6 +380,8 @@ export function decodeDeactivateResult(raw: unknown): Result<DeactivateResult, A
   });
 }
 
+export const MAX_UNAVAILABILITY_SPAN_DAYS = 60;
+
 export function validateUnavailabilityInput(input: {
   kind: UnavailabilityKind;
   startDate: string;
@@ -390,8 +393,18 @@ export function validateUnavailabilityInput(input: {
   if (!input.startDate || !input.endDate) {
     return { code: 'VALIDATION', message: 'Seleziona entrambe le date.' };
   }
+  if (!isValidDateIso(input.startDate) || !isValidDateIso(input.endDate)) {
+    return { code: 'VALIDATION', message: 'Inserisci date valide in formato AAAA-MM-GG.' };
+  }
   if (input.endDate < input.startDate) {
     return { code: 'VALIDATION', message: 'La data di fine non può precedere la data di inizio.' };
+  }
+  if (diffDaysIso(input.startDate, input.endDate) > MAX_UNAVAILABILITY_SPAN_DAYS) {
+    return {
+      code: 'VALIDATION',
+      message:
+        "L'intervallo tra data di inizio e fine non può superare 60 giorni (massimo 61 giorni di calendario).",
+    };
   }
   if (input.useTimeSlot) {
     if (input.kind !== 'permesso') {
@@ -403,7 +416,13 @@ export function validateUnavailabilityInput(input: {
         message: 'Un permesso orario deve iniziare e terminare nella stessa giornata.',
       };
     }
-    if (!input.startTime || !input.endTime || input.endTime <= input.startTime) {
+    if (!isValidTimeHm(input.startTime) || !isValidTimeHm(input.endTime)) {
+      return {
+        code: 'VALIDATION',
+        message: 'Inserisci orari validi nel formato HH:MM.',
+      };
+    }
+    if (input.endTime <= input.startTime) {
       return {
         code: 'VALIDATION',
         message: "L'orario di fine permesso deve essere successivo all'orario di inizio.",
