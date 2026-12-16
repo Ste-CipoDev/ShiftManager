@@ -10,10 +10,11 @@ Registro permanente e append-only delle decisioni, analisi, valutazioni, impleme
 > - **Standard obbligatori:** Rispetto rigoroso di `PRD.md`, `AGENTS.md`, `cipo-dev`, `cipo-method`, `cipo-audit`, igiene OneDrive (`web/node_modules/`, `web/dist/`, `web/dist-ssr/` mai presenti su OneDrive; verifiche in `%TEMP%` tramite `scripts/verify-web.ps1`) e messaggi di commit in **italiano** (Conventional Commits).
 > - **Integrità del registro e dei file locali:** Non cancellare decisioni precedenti e non riscrivere la storia; documentare anche proposte rifiutate, rimandate o bloccate. Preservare intatto `STATUS.md` (modificato localmente dall'utente).
 
-> **Modalità di Esecuzione Attiva: CICLO AUTONOMO CONTINUO**
+> **Modalità di Esecuzione: CICLO AUTONOMO CONTINUO (SOSPESO / CHIUSO SU RICHIESTA UTENTE IL `2026-12-16`)**
+> - **Stato attuale:** Ciclo chiuso formalmente al termine di `SM-007` su richiesta dell'utente (`2026-12-16`); nessun timer `schedule` attivo e nessun sub-agent in esecuzione.
 > - **Cadenza e isolamento cicli:** Catena di timer one-shot (`schedule`) ≥ 60 minuti dall'avvio del ciclo precedente, con zero sovrapposizioni tra cicli e arresto/pausa immediati su ordine esplicito dell'utente o su escalation Sezione 6.
-> - **Limite tecnico documentato:** Il timer `schedule` è legato alla sessione attiva di Antigravity; in caso di chiusura o riavvio dell'app o del PC il timer non sopravvive al riavvio, ma `AGENT_COUNCIL_LOG.md` conserva timestamp e stato per consentire la ripresa ordinata da `SM-002` (o dal successivo ciclo pianificato).
-> - **Convenzione branching continuo:** Ogni nuovo ciclo `SM-XXX` dirama `feature/SM-XXX-<slug>` dall'ultimo branch del Council completato, mantenendo cumulativi i miglioramenti e `AGENT_COUNCIL_LOG.md` senza eseguire push diretti non revisionati su `main` (per evitare deploy automatici non validati su Vercel).
+> - **Limite tecnico documentato:** Il timer `schedule` è legato alla sessione attiva di Antigravity; in caso di chiusura o riavvio dell'app o del PC il timer non sopravvive al riavvio, ma `AGENT_COUNCIL_LOG.md` conserva timestamp e stato per consentire la ripresa ordinata da `SM-008`.
+> - **Convenzione branching continuo:** Ogni ciclo `SM-XXX` ha diramato `feature/SM-XXX-<slug>` dall'ultimo branch del Council completato, mantenendo cumulativi i miglioramenti e `AGENT_COUNCIL_LOG.md` fino al merge finale su `main` autorizzato dall'utente.
 
 ---
 
@@ -181,7 +182,10 @@ Registro permanente e append-only delle decisioni, analisi, valutazioni, impleme
 
 ## Backlog / Proposte Rimandate
 
-*(Nessuna proposta rimandata, rifiutata o bloccata al momento dell'avvio.)*
+### SM-008 — Anteprima pre-copia, simulazione conflitti e normalizzazione esiti su "Copia settimana precedente" (`ManagerPlannerView`)
+- **Proposta (`council-researcher` `9796af65`, `2026-12-14T06:58:01+01:00`):** sostituire il `ConfirmDialog` cieco della copia settimana in `web/src/views/ManagerPlannerView.tsx` con un modale di anteprima on-demand (fetch della sola settimana precedente via `listShiftsForWeek`, simulazione conflitti/straordinari via `evaluateCandidateShiftAssignment` in un nuovo modulo puro `copyWeekChecks.ts`) e normalizzazione in italiano delle stringhe `sqlerrm` restituite in `copyReport` (`mapUnknownError`).
+- **Motivo arresto / backlog:** ciclo interrotto prima del verdetto di `council-evaluator` (`724d6231`) per errore temporaneo di quota `429 RESOURCE_EXHAUSTED`, seguito dalla chiusura formale del ciclo continuo su richiesta dell'utente (`2026-12-16`). Nessuna modifica applicata al codice per `SM-008`.
+- **Nota tecnica obbligatoria per eventuale ripresa:** verificare preliminarmente in `supabase/schema.sql` (`public.copy_previous_week_shifts`) se la RPC copia l'intera organizzazione indipendentemente dal filtro `selectedDeptId` e come gestisce eventuali dipendenti disattivati, nonché l'allineamento di `mapUnknownError` rispetto alle sole stringhe `sqlerrm` restituite senza `SQLSTATE`.
 
 ---
 
@@ -196,4 +200,4 @@ Registro permanente e append-only delle decisioni, analisi, valutazioni, impleme
 | `SM-005` | `2026-12-14T03:56:28+01:00` | `2026-12-14T04:04:10+01:00` | `COMPLETATO` | `06d6a39bf5f2099da605f7fceec9412fd97cc855` (+ log su `feature/SM-005-gestione-sicura-team`) |
 | `SM-006` | `2026-12-14T04:57:03+01:00` | `2026-12-14T05:06:00+01:00` | `COMPLETATO` | `ae01a75e3c0b3f3b1922b70a8e75f5e2e543a95d` (+ log su `feature/SM-006-preverifica-modale-assenze`) |
 | `SM-007` | `2026-12-14T05:57:15+01:00` | `2026-12-14T06:04:36+01:00` | `COMPLETATO` | `c9c791f9a8ee097a220337d5012f7750e268603e` (+ log su `feature/SM-007-accessibilita-modali-tastiera`) |
-| `SM-008` | `2026-12-14T06:57:15+01:00` *(pianificato minimo)* | — | `IN ATTESA FINESTRA 60 MIN` | — |
+| `SM-008` | `2026-12-14T06:58:01+01:00` | `2026-12-16` | `SOSPESO / IN BACKLOG (chiusura ciclo continuo su richiesta utente)` | — |
