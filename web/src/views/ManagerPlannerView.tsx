@@ -7,8 +7,11 @@ import {
   ChevronRight,
   Clock,
   Copy,
+  Download,
   Plus,
+  Printer,
 } from 'lucide-react';
+import { buildWeeklyHoursCsv, downloadCsvFile } from '../lib/csvExport';
 import {
   addDaysIso,
   computeEmployeeWeekHours,
@@ -395,6 +398,37 @@ export function ManagerPlannerView({
         <div className="toolbar-group">
           <button
             type="button"
+            className="btn btn-secondary no-print"
+            onClick={() => window.print()}
+            disabled={loading || activeEmployees.length === 0}
+            title="Stampa la pianificazione settimanale in formato A4 orizzontale"
+          >
+            <Printer size={14} aria-hidden="true" />
+            <span>Stampa</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary no-print"
+            onClick={() => {
+              const csv = buildWeeklyHoursCsv({
+                weekMonday,
+                weekSunday,
+                departmentLabel: copyDeptName,
+                employees: activeEmployees,
+                departments,
+                shifts,
+                unavailabilities,
+              });
+              downloadCsvFile(csv, `consuntivo-ore-${weekMonday}.csv`);
+            }}
+            disabled={loading || activeEmployees.length === 0}
+            title="Esporta consuntivo settimanale ore in formato CSV compatibile con Excel"
+          >
+            <Download size={14} aria-hidden="true" />
+            <span>Esporta CSV</span>
+          </button>
+          <button
+            type="button"
             className="btn btn-secondary"
             onClick={() => setCopyConfirmOpen(true)}
             disabled={loading || activeEmployees.length === 0}
@@ -412,6 +446,14 @@ export function ManagerPlannerView({
             <span>Nuovo turno</span>
           </button>
         </div>
+      </div>
+
+      <div className="print-only-header">
+        <h1>ShiftManager — Pianificazione settimanale</h1>
+        <p>
+          Settimana {formatIsoDateShort(weekMonday)} – {formatIsoDateShort(weekSunday)} ·{' '}
+          {copyDeptName}
+        </p>
       </div>
 
       <div className="toolbar">

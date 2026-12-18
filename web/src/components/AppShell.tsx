@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { CalendarClock, LogOut, RefreshCw } from 'lucide-react';
+import { CalendarClock, LogOut, RefreshCw, UserCog } from 'lucide-react';
 import type { Profile } from '../types/domain';
 import { Badge } from './ui';
 
@@ -17,6 +17,7 @@ export function AppShell({
   onSelectNav,
   onRefresh,
   isRefreshing,
+  onOpenAccount,
   onSignOut,
   children,
 }: {
@@ -26,6 +27,7 @@ export function AppShell({
   onSelectNav: (id: string) => void;
   onRefresh: () => void;
   isRefreshing: boolean;
+  onOpenAccount?: () => void;
   onSignOut: () => void;
   children: ReactNode;
 }) {
@@ -89,10 +91,28 @@ export function AppShell({
               <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{profile.jobRole}</span>
             </div>
           </div>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onSignOut}>
-            <LogOut size={14} aria-hidden="true" />
-            <span>Esci</span>
-          </button>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {onOpenAccount ? (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ flex: 1 }}
+                onClick={onOpenAccount}
+              >
+                <UserCog size={14} aria-hidden="true" />
+                <span>Account</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={onOpenAccount ? { flex: 1 } : undefined}
+              onClick={onSignOut}
+            >
+              <LogOut size={14} aria-hidden="true" />
+              <span>Esci</span>
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -126,13 +146,23 @@ export function AppShell({
               />
               <span>{isRefreshing ? 'Aggiorno...' : 'Aggiorna'}</span>
             </button>
+            {onOpenAccount ? (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm topbar-brand-mobile"
+                onClick={onOpenAccount}
+                aria-label="Il mio account"
+              >
+                <UserCog size={15} aria-hidden="true" />
+              </button>
+            ) : null}
             <button
               type="button"
               className="btn btn-ghost btn-sm topbar-brand-mobile"
               onClick={onSignOut}
               aria-label="Esci"
             >
-              <LogOut size={15} />
+              <LogOut size={15} aria-hidden="true" />
             </button>
           </div>
         </header>

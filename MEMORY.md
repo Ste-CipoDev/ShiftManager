@@ -2,6 +2,12 @@
 
 Log del perché: decisioni e razionale, scoperte tecniche, vincoli, errori e come sono stati corretti. Voci datate, la più recente in alto. Niente to-do: quelli stanno in `STATUS.md`.
 
+## 2026-12-19: Modale Account (nome/password), stampa A4 landscape e export CSV consuntivo ore sicuro
+- **Modale "Il mio account" (`AccountModal.tsx` + `updateOwnFullName` in `services/auth.ts`):** aggiunto accesso da sidebar/topbar in `AppShell.tsx` per Manager e Dipendenti, con modifica `full_name` (sotto RLS `profiles_update_self_or_manager`, trigger `trg_guard_profile_update` e sync automatica `team_directory`, zero modifiche DB) e cambio password (`updatePassword`, conferma e `>= 8` caratteri). Componente puro senza import `services/*`, lazy-loaded via `React.lazy`.
+- **Stampa A4 & Export CSV sicuro (`csvExport.ts` + `@media print` in `index.css`):** aggiunto foglio di stile `@media print` A4 landscape ad alto contrasto chiaro su `ManagerPlannerView.tsx` (nasconde chrome UI/pulsanti, `.print-only-header`) e export CSV UTF-8 con BOM / `;` / CRLF del consuntivo settimanale ore (`consuntivo-ore-YYYY-MM-DD.csv`) con sanitizzazione anti-Formula Injection (`=`, `+`, `-`, `@`, `\t`, `\r` ex `cipo-audit`).
+- **Esclusione esplicita:** nessuna funzione offline / `ErrorBoundary` introdotta su indicazione dell'utente.
+- **Verifiche:** `scripts/verify-web.ps1` ExitCode `0` (`0 vulnerabilities`, `tsc --noEmit` 0 errori, `vitest` `13/13` file / `96/96` test superati, `vite build` `2.73s` senza warning `> 500 kB`, OneDrive pulito); scan statico `cipo-audit` pulito (`0` hit).
+
 ## 2026-12-18: SM-008, rifinitura mobile Dipendente, export .ics, code-splitting e bonifica npm
 - **`SM-008` (`copyWeekChecks.ts` + `ManagerPlannerView.tsx`):** sostituito il `ConfirmDialog` cieco della copia settimana con modale di anteprima on-demand (`listShiftsForWeek(weekMonday - 7)` con `AbortController`) che replica `public.copy_previous_week_shifts` (`p_department_id`, `p.is_active = true`, traslazione `+7` giorni DST-safe in `Europe/Rome`, accumulo sequenziale su `evaluateCandidateShiftAssignment`), e tradotti in italiano gli errori `sqlerrm` in `copyReport` tramite `mapUnknownError`.
 - **UX Dipendente & Export `.ics`:** creata utility RFC 5545 `icsExport.ts` (CRLF, UTC, escaping, line folding UTF-8) con pulsante `Esporta .ics` in `EmployeeHomeView.tsx`; aggiunti in `EmployeeTeamScheduleView.tsx` toggle rapido `Il mio reparto`, micro-contatori `{n}t` con evidenza `is-self` su `.day-strip`, riepilogo `.mobile-day-summary` ed `EmptyState` giornaliero su mobile.

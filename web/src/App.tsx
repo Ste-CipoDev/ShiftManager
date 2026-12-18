@@ -2,13 +2,16 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { Calendar, CalendarRange, Inbox, Users } from 'lucide-react';
 import { useAuth } from './hooks/useAuth';
 import { useRefreshSignals } from './hooks/useRefreshSignals';
-import { signOut } from './services/auth';
+import { signOut, updateOwnFullName, updatePassword } from './services/auth';
 import { listShiftSwapRequests } from './services/swaps';
 import { listAllProfilesForManager } from './services/team';
 import { listUnavailabilities } from './services/unavailabilities';
 import { AppShell, type NavItem } from './components/AppShell';
 import { AlertBanner, LoadingSkeleton, PullToRefreshIndicator } from './components/ui';
 
+const AccountModal = lazy(() =>
+  import('./components/AccountModal').then((m) => ({ default: m.AccountModal })),
+);
 const AuthView = lazy(() => import('./views/AuthView').then((m) => ({ default: m.AuthView })));
 const EmployeeHomeView = lazy(() =>
   import('./views/EmployeeHomeView').then((m) => ({ default: m.EmployeeHomeView })),
@@ -43,6 +46,7 @@ export function App() {
   const [pendingBadgeCount, setPendingBadgeCount] = useState(0);
   const [pendingUsersBadgeCount, setPendingUsersBadgeCount] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
 
   const badgeControllerRef = useRef<AbortController | null>(null);
 
@@ -113,9 +117,27 @@ export function App() {
   );
 
   const handleSignOut = async () => {
+    setAccountModalOpen(false);
     await signOut();
     await refreshProfile();
   };
+
+  const handleUpdateOwnFullName = useCallback(
+    async (fullName: string) => {
+      if (!activeProfile) {
+        return updateOwnFullName('', fullName);
+      }
+      const res = await updateOwnFullName(activeProfile.id, fullName);
+      if (res.ok) {
+        await refreshProfile();
+        setRefreshToken((t) => t + 1);
+      }
+      return res;
+    },
+    [activeProfile, refreshProfile],
+  );
+
+  const handleUpdateOwnPassword = useCallback((newPassword: string) => updatePassword(newPassword), []);
 
   if (state.status === 'config_error') {
     return (
@@ -228,6 +250,7 @@ export function App() {
         }}
         onRefresh={triggerManualRefresh}
         isRefreshing={isRefreshing}
+        onOpenAccount={() => setAccountModalOpen(true)}
         onSignOut={() => void handleSignOut()}
       >
         <PullToRefreshIndicator pullDistance={pullDistance} pullReady={pullReady} />
@@ -250,6 +273,15 @@ export function App() {
               onMutated={() => void refreshBadges()}
             />
           )}
+        </Suspense>
+        <Suspense fallback={null}>
+          <AccountModal
+            isOpen={accountModalOpen}
+            profile={profile}
+            onClose={() => setAccountModalOpen(false)}
+            onUpdateFullName={handleUpdateOwnFullName}
+            onUpdatePassword={handleUpdateOwnPassword}
+          />
         </Suspense>
       </AppShell>
     );
@@ -278,6 +310,7 @@ export function App() {
       }}
       onRefresh={triggerManualRefresh}
       isRefreshing={isRefreshing}
+      onOpenAccount={() => setAccountModalOpen(true)}
       onSignOut={() => void handleSignOut()}
     >
       <PullToRefreshIndicator pullDistance={pullDistance} pullReady={pullReady} />
@@ -301,6 +334,15 @@ export function App() {
             onMutated={() => void refreshBadges()}
           />
         )}
+      </Suspense>
+      <Suspense fallback={null}>
+        <AccountModal
+          isOpen={accountModalOpen}
+          profile={profile}
+          onClose={() => setAccountModalOpen(false)}
+          onUpdateFullName={handleUpdateOwnFullName}
+          onUpdatePassword={handleUpdateOwnPassword}
+        />
       </Suspense>
     </AppShell>
   );

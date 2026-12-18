@@ -114,3 +114,40 @@ export async function fetchOwnProfile(
     return err(mapUnknownError(error));
   }
 }
+
+export async function updateOwnFullName(
+  userId: string,
+  fullName: string,
+  signal?: AbortSignal,
+): Promise<Result<Profile, AppError>> {
+  const trimmed = fullName.trim();
+  if (trimmed.length < 2) {
+    return err({
+      code: 'VALIDATION',
+      message: 'Inserisci nome e cognome (almeno 2 caratteri).',
+    });
+  }
+
+  try {
+    const supabase = getSupabaseClient();
+    let query = supabase
+      .from('profiles')
+      .update({ full_name: trimmed })
+      .eq('id', userId)
+      .select(
+        'id, full_name, email, app_role, job_role, department_id, contract_weekly_hours, max_weekly_hours, min_rest_hours, is_active, created_at',
+      );
+
+    if (signal) {
+      query = query.abortSignal(signal);
+    }
+
+    const { data, error } = await query.single();
+    if (error) {
+      return err(mapUnknownError(error));
+    }
+    return decodeProfile(data);
+  } catch (error: unknown) {
+    return err(mapUnknownError(error));
+  }
+}

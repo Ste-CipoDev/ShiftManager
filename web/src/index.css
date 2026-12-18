@@ -1488,3 +1488,131 @@ button {
   overflow: hidden;
   transition: height 0.15s ease;
 }
+
+/* --- Print Styles (A4 Landscape) --- */
+.print-only-header {
+  display: none;
+}
+
+@page {
+  size: A4 landscape;
+  margin: 10mm;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .app-shell,
+  .main-area,
+  .page-content {
+    display: block !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+    min-height: 0 !important;
+  }
+
+  .sidebar,
+  .topbar,
+  .bottom-nav,
+  .skip-link,
+  .toolbar,
+  .no-print,
+  .planner-mobile,
+  .pull-indicator,
+  .modal-backdrop,
+  .cell-add-btn,
+  .page-header {
+    display: none !important;
+  }
+
+  .print-only-header {
+    display: block !important;
+    margin-bottom: 10px;
+    padding-bottom: 6px;
+    border-bottom: 1.5px solid #0f172a;
+    color: #0f172a;
+  }
+
+  .print-only-header h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+  }
+
+  .print-only-header p {
+    margin: 2px 0 0;
+    font-size: 11px;
+    color: #334155;
+  }
+
+  .planner-summary-strip {
+    background: #f8fafc !important;
+    border: 1px solid #cbd5e1 !important;
+    color: #0f172a !important;
+    margin-bottom: 8px;
+    padding: 6px 10px;
+  }
+
+  .planner-desktop {
+    display: block !important;
+  }
+
+  .matrix-scroll {
+    overflow: visible !important;
+    border: 1px solid #94a3b8 !important;
+    background: #ffffff !important;
+  }
+
+  .matrix-table {
+    width: 100% !important;
+    min-width: 0 !important;
+    table-layout: fixed;
+    border-collapse: collapse;
+    font-size: 10px;
+  }
+
+  .matrix-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .matrix-table th,
+  .matrix-table td {
+    position: static !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+    padding: 4px 5px !important;
+  }
+
+  .matrix-table thead th,
+  .matrix-table tfoot th,
+  .matrix-table tfoot td {
+    background: #f1f5f9 !important;
+    color: #0f172a !important;
+  }
+
+  .matrix-col-employee {
+    width: 150px !important;
+    min-width: 0 !important;
+    position: static !important;
+  }
+
+  .shift-pill,
+  .unavail-pill,
+  .period-chip,
+  .badge {
+    background: #f1f5f9 !important;
+    color: #0f172a !important;
+    border: 1px solid #94a3b8 !important;
+    box-shadow: none !important;
+    padding: 2px 4px !important;
+  }
+}
