@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftRight, ChevronLeft, ChevronRight, Clock } from 'lucide-react';
+import { ArrowLeftRight, ChevronLeft, ChevronRight, Clock, Download } from 'lucide-react';
 import {
   addDaysIso,
   computeEmployeeWeekHours,
@@ -11,6 +11,7 @@ import {
   getIsoWeekMonday,
   shiftDurationHours,
 } from '../lib/dates';
+import { buildShiftsIcs, downloadIcsFile } from '../lib/icsExport';
 import { listShiftsForWeek } from '../services/shifts';
 import { createShiftSwapRequest, listShiftSwapRequests } from '../services/swaps';
 import { listTeamDirectory } from '../services/team';
@@ -308,6 +309,22 @@ export function EmployeeHomeView({
                   aria-label="Settimana successiva"
                 >
                   <ChevronRight size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={myWeekShifts.length === 0}
+                  onClick={() => {
+                    const ics = buildShiftsIcs({
+                      shifts: myWeekShifts,
+                      calendarName: `Turni ${profile.fullName} (${weekMonday})`,
+                    });
+                    downloadIcsFile(ics, `turni-${weekMonday}.ics`);
+                  }}
+                  title="Esporta i tuoi turni della settimana in formato calendario .ics"
+                >
+                  <Download size={14} aria-hidden="true" />
+                  <span>Esporta .ics</span>
                 </button>
               </div>
             </div>

@@ -17,9 +17,11 @@ import { AlertBanner, Badge, EmptyState, LoadingSkeleton } from '../components/u
 
 export function EmployeeTeamScheduleView({
   currentUserId,
+  currentDepartmentId = null,
   refreshToken,
 }: {
   currentUserId: string;
+  currentDepartmentId?: string | null;
   refreshToken: number;
 }) {
   const todayIso = formatRomeDateKey(new Date());
@@ -99,9 +101,41 @@ export function EmployeeTeamScheduleView({
     });
 
   const deptMap = new Map(departments.map((d) => [d.id, d.name]));
+  const hasOwnDepartment =
+    currentDepartmentId !== null && departments.some((d) => d.id === currentDepartmentId);
 
   const getCellShifts = (employeeId: string, dayIso: string) =>
     shifts.filter((s) => s.employeeId === employeeId && formatRomeDateKey(s.startsAt) === dayIso);
+
+  const dayMetaByIso = new Map<
+    string,
+    { readonly shiftCount: number; readonly memberCount: number; readonly hasSelfShift: boolean }
+  >();
+  for (const dayIso of weekDays) {
+    let shiftCount = 0;
+    let memberCount = 0;
+    let hasSelfShift = false;
+    for (const member of visibleMembers) {
+      const cellShifts = getCellShifts(member.id, dayIso);
+      if (cellShifts.length > 0) {
+        memberCount += 1;
+        shiftCount += cellShifts.length;
+        if (member.id === currentUserId) {
+          hasSelfShift = true;
+        }
+      }
+    }
+    dayMetaByIso.set(dayIso, { shiftCount, memberCount, hasSelfShift });
+  }
+
+  const mobileDayMeta = dayMetaByIso.get(mobileDayIso) ?? {
+    shiftCount: 0,
+    memberCount: 0,
+    hasSelfShift: false,
+  };
+  const membersOnMobileDay = visibleMembers.filter(
+    (member) => getCellShifts(member.id, mobileDayIso).length > 0,
+  );
 
   return (
     <>
@@ -145,6 +179,19 @@ export function EmployeeTeamScheduleView({
         </div>
 
         <div className="toolbar-group">
+          {hasOwnDepartment && currentDepartmentId ? (
+            <button
+              type="button"
+              className={`btn btn-sm ${selectedDeptId === currentDepartmentId ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() =>
+                setSelectedDeptId((curr) =>
+                  curr === currentDepartmentId ? 'all' : currentDepartmentId,
+                )
+              }
+            >
+              {selectedDeptId === currentDepartmentId ? 'Tutti i reparti' : 'Il mio reparto'}
+            </button>
+          ) : null}
           <label className="sr-only" htmlFor="team-dept-filter">
             Filtra per reparto
           </label>
@@ -247,6 +294,14 @@ export function EmployeeTeamScheduleView({
             <div className="day-strip" role="tablist" aria-label="Giorni della settimana">
               {weekDays.map((dayIso, idx) => {
                 const active = dayIso === mobileDayIso;
+                const meta = dayMetaByIso.get(dayIso) ?? {
+                  shiftCount: 0,
+                  memberCount: 0,
+                  hasSelfShift: false,
+                };
+                const tabLabel =
+                  `${formatIsoDayShort(dayIso)} ${dayIso.slice(8, 10)}: ${meta.shiftCount} turni` +
+                  (meta.hasSelfShift ? ', incluso il tuo turno' : '');
                 return (
                   <button
                     key={dayIso}
@@ -257,6 +312,7 @@ export function EmployeeTeamScheduleView({
                     role="tab"
                     tabIndex={idx === activeTabIndex ? 0 : -1}
                     aria-selected={active}
+                    aria-label={tabLabel}
                     className={`day-strip-btn ${active ? 'active' : ''}`}
                     onClick={() => setMobileDayIso(dayIso)}
                     onKeyDown={(e) => {
@@ -275,36 +331,70 @@ export function EmployeeTeamScheduleView({
                   >
                     <span>{formatIsoDayShort(dayIso)}</span>
                     <span className="day-strip-num">{dayIso.slice(8, 10)}</span>
+                    <span
+                      className={`day-strip-count mono tabular ${
+                        meta.hasSelfShift ? 'is-self' : meta.shiftCount === 0 ? 'warn' : ''
+                      }`}
+                      aria-hidden="true"
+                    >
+                      {meta.shiftCount}t
+                    </span>
                   </button>
                 );
               })}
             </div>
 
-            <div className="list-stack">
-              {visibleMembers.map((member) => {
-                const dayShifts = getCellShifts(member.id, mobileDayIso);
-                if (dayShifts.length === 0) return null;
-                return (
-                  <div key={member.id} className="item-card">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <strong>{member.fullName}</strong>
-                      {member.id === currentUserId ? <Badge tone="accent">Tu</Badge> : null}
-                      <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                        {member.jobRole}
-                      </span>
-                    </div>
-                    {dayShifts.map((s) => (
-                      <div key={s.id} className="shift-pill readonly">
-                        <span className="shift-pill-time">
-                          {formatRomeTime(s.startsAt)}–{formatRomeTime(s.endsAt)}
-                        </span>
-                        <span className="shift-pill-role">{s.roleLabel ?? 'Generico'}</span>
-                      </div>
-                    ))}
-                  </div>
-                );
-              })}
+            <div className="mobile-day-summary" aria-live="polite">
+              <div className="mobile-day-summary-header">
+                <span className="mobile-day-summary-title">
+                  {formatIsoDayShort(mobileDayIso)} {formatIsoDateShort(mobileDayIso)}
+                </span>
+                <span className="mobile-day-summary-metric mono tabular">
+                  {mobileDayMeta.shiftCount === 0
+                    ? 'Nessun turno'
+                    : `${mobileDayMeta.memberCount} pers. · ${mobileDayMeta.shiftCount} turni`}
+                </span>
+              </div>
+              {mobileDayMeta.hasSelfShift ? (
+                <div className="mobile-day-summary-meta">
+                  <Badge tone="accent">In turno</Badge>
+                </div>
+              ) : null}
             </div>
+
+            {membersOnMobileDay.length === 0 ? (
+              <div className="panel">
+                <EmptyState
+                  title="Nessun turno in questa giornata"
+                  description="Non risultano turni pianificati per i collaboratori selezionati."
+                />
+              </div>
+            ) : (
+              <div className="list-stack">
+                {membersOnMobileDay.map((member) => {
+                  const dayShifts = getCellShifts(member.id, mobileDayIso);
+                  return (
+                    <div key={member.id} className="item-card">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <strong>{member.fullName}</strong>
+                        {member.id === currentUserId ? <Badge tone="accent">Tu</Badge> : null}
+                        <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                          {member.jobRole}
+                        </span>
+                      </div>
+                      {dayShifts.map((s) => (
+                        <div key={s.id} className="shift-pill readonly">
+                          <span className="shift-pill-time">
+                            {formatRomeTime(s.startsAt)}–{formatRomeTime(s.endsAt)}
+                          </span>
+                          <span className="shift-pill-role">{s.roleLabel ?? 'Generico'}</span>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </>
       )}

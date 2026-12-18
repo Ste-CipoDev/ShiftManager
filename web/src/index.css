@@ -1157,6 +1157,11 @@ button {
   font-weight: 600;
 }
 
+.day-strip-count.is-self {
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .mobile-day-summary {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);

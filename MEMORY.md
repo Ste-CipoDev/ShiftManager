@@ -2,6 +2,11 @@
 
 Log del perché: decisioni e razionale, scoperte tecniche, vincoli, errori e come sono stati corretti. Voci datate, la più recente in alto. Niente to-do: quelli stanno in `STATUS.md`.
 
+## 2026-12-18: SM-008, rifinitura mobile Dipendente, export .ics, code-splitting e bonifica npm
+- **`SM-008` (`copyWeekChecks.ts` + `ManagerPlannerView.tsx`):** sostituito il `ConfirmDialog` cieco della copia settimana con modale di anteprima on-demand (`listShiftsForWeek(weekMonday - 7)` con `AbortController`) che replica `public.copy_previous_week_shifts` (`p_department_id`, `p.is_active = true`, traslazione `+7` giorni DST-safe in `Europe/Rome`, accumulo sequenziale su `evaluateCandidateShiftAssignment`), e tradotti in italiano gli errori `sqlerrm` in `copyReport` tramite `mapUnknownError`.
+- **UX Dipendente & Export `.ics`:** creata utility RFC 5545 `icsExport.ts` (CRLF, UTC, escaping, line folding UTF-8) con pulsante `Esporta .ics` in `EmployeeHomeView.tsx`; aggiunti in `EmployeeTeamScheduleView.tsx` toggle rapido `Il mio reparto`, micro-contatori `{n}t` con evidenza `is-self` su `.day-strip`, riepilogo `.mobile-day-summary` ed `EmptyState` giornaliero su mobile.
+- **Performance & Sicurezza dipendenze:** introdotto code-splitting con `React.lazy` + `Suspense` (`App.tsx`) e `manualChunks` (`vite.config.ts`: `vendor-supabase`, `vendor-react`, `vendor-icons`), riducendo il chunk entry da `625.35 kB` a `40.57 kB` senza warning `> 500 kB`. Aggiornato `vitest` a `^5.1.2` in `%TEMP%` azzerando le 3 vulnerabilità `npm audit` (`found 0 vulnerabilities`). Verificato via `scripts/verify-web.ps1` (`tsc --noEmit` 0 errori, `12/12` file / `93/93` test superati, `vite build` `2.76s`, OneDrive pulito).
+
 ## 2026-12-16: Chiusura ciclo Agent Council (SM-001..SM-007) e merge su main
 - **Cicli completati e integrati (`SM-001`–`SM-007`):**
   - `SM-001` (`ShiftModal` + `ManagerPlannerView`): anteprima live non bloccante di durata, monte ore settimanale, sovrapposizioni `[)`, riposo `minRestHours`, assenze/permessi orari `Europe/Rome` ed estensione `listApprovedUnavailabilitiesForWeek` a `weekSunday + 1` per notturni domenicali (`shiftChecks.ts`).

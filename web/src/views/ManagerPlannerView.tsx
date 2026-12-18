@@ -21,6 +21,7 @@ import {
   getWeekDays,
 } from '../lib/dates';
 import { resolveTabNavigationIndex } from '../lib/a11y';
+import { normalizeCopySkipReason, simulateCopyPreviousWeek } from '../lib/copyWeekChecks';
 import { computeWeeklyCoverage, type DailyCoverageSummary } from '../lib/plannerCoverage';
 import {
   copyPreviousWeekShifts,
@@ -47,7 +48,6 @@ import { ShiftModal, type ShiftFormSubmitPayload } from '../components/ShiftModa
 import {
   AlertBanner,
   Badge,
-  ConfirmDialog,
   EmptyState,
   LoadingSkeleton,
   Modal,
@@ -139,6 +139,9 @@ export function ManagerPlannerView({
   const [copyConfirmOpen, setCopyConfirmOpen] = useState(false);
   const [copyBusy, setCopyBusy] = useState(false);
   const [copyReport, setCopyReport] = useState<CopyWeekResult | null>(null);
+  const [prevWeekShifts, setPrevWeekShifts] = useState<readonly Shift[]>([]);
+  const [copyPreviewLoading, setCopyPreviewLoading] = useState(false);
+  const [copyPreviewError, setCopyPreviewError] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
   const fetchControllerRef = useRef<AbortController | null>(null);
@@ -201,6 +204,70 @@ export function ManagerPlannerView({
       fetchControllerRef.current?.abort();
     };
   }, [loadData, refreshToken]);
+
+  useEffect(() => {
+    if (!copyConfirmOpen) {
+      setPrevWeekShifts([]);
+      setCopyPreviewLoading(false);
+      setCopyPreviewError(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    setCopyPreviewLoading(true);
+    setCopyPreviewError(null);
+
+    void listShiftsForWeek(addDaysIso(weekMonday, -7), controller.signal).then((res) => {
+      if (controller.signal.aborted) {
+        return;
+      }
+      setCopyPreviewLoading(false);
+      if (!res.ok) {
+        if (res.error.code !== 'ABORTED') {
+          setCopyPreviewError(res.error.message);
+        }
+        setPrevWeekShifts([]);
+        return;
+      }
+      setPrevWeekShifts(res.value);
+    });
+
+    return () => {
+      controller.abort();
+    };
+  }, [copyConfirmOpen, weekMonday]);
+
+  const copyDeptParam = selectedDeptId === 'all' ? null : selectedDeptId;
+  const copyDeptName = useMemo(() => {
+    if (selectedDeptId === 'all') {
+      return 'Tutti i reparti';
+    }
+    return departments.find((d) => d.id === selectedDeptId)?.name ?? 'Reparto selezionato';
+  }, [departments, selectedDeptId]);
+
+  const copyPreview = useMemo(() => {
+    if (!copyConfirmOpen || copyPreviewLoading || copyPreviewError !== null) {
+      return null;
+    }
+    return simulateCopyPreviousWeek({
+      targetWeekMonday: weekMonday,
+      departmentId: copyDeptParam,
+      employees: profiles,
+      previousWeekShifts: prevWeekShifts,
+      targetWeekShifts: shifts,
+      approvedUnavailabilities: unavailabilities,
+    });
+  }, [
+    copyConfirmOpen,
+    copyPreviewLoading,
+    copyPreviewError,
+    weekMonday,
+    copyDeptParam,
+    profiles,
+    prevWeekShifts,
+    shifts,
+    unavailabilities,
+  ]);
 
   const activeEmployees = useMemo(
     () =>
@@ -827,15 +894,124 @@ export function ManagerPlannerView({
         onDelete={(id) => void handleDeleteShift(id)}
       />
 
-      <ConfirmDialog
+      <Modal
         isOpen={copyConfirmOpen}
         title="Copia turni dalla settimana precedente"
-        message={`Copiare i turni della settimana precedente nella settimana dal ${formatIsoDateShort(weekMonday)}? Eventuali turni in conflitto con ferie, riposo minimo o limite ore saranno saltati automaticamente.`}
-        confirmLabel="Copia turni"
-        busy={copyBusy}
-        onCancel={() => setCopyConfirmOpen(false)}
-        onConfirm={() => void handleCopyPreviousWeek()}
-      />
+        closeDisabled={copyBusy}
+        onClose={() => {
+          if (!copyBusy) setCopyConfirmOpen(false);
+        }}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={copyBusy}
+              onClick={() => setCopyConfirmOpen(false)}
+            >
+              Annulla
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={copyBusy || (copyPreview !== null && copyPreview.sourceCount === 0)}
+              onClick={() => void handleCopyPreviousWeek()}
+            >
+              {copyBusy ? 'Copia in corso...' : 'Copia turni'}
+            </button>
+          </>
+        }
+      >
+        <div className="form-stack">
+          <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+            Duplica i turni della settimana{' '}
+            <strong className="mono tabular" style={{ color: 'var(--text-primary)' }}>
+              {formatIsoDateShort(addDaysIso(weekMonday, -7))} –{' '}
+              {formatIsoDateShort(addDaysIso(weekMonday, -1))}
+            </strong>{' '}
+            verso{' '}
+            <strong className="mono tabular" style={{ color: 'var(--text-primary)' }}>
+              {formatIsoDateShort(weekMonday)} – {formatIsoDateShort(weekSunday)}
+            </strong>{' '}
+            ({copyDeptName}).
+          </div>
+
+          {copyPreviewLoading ? (
+            <AlertBanner
+              tone="info"
+              message="Analisi turni della settimana precedente in corso..."
+            />
+          ) : copyPreviewError !== null ? (
+            <AlertBanner
+              tone="info"
+              message="Anteprima non disponibile: puoi comunque eseguire la copia, i vincoli saranno verificati su PostgreSQL."
+            />
+          ) : copyPreview !== null && copyPreview.sourceCount === 0 ? (
+            <AlertBanner
+              tone="info"
+              message={`Nessun turno trovato nella settimana precedente per ${copyDeptName}.`}
+            />
+          ) : copyPreview !== null ? (
+            <div
+              className={`alert alert-${
+                copyPreview.skippedCount > 0
+                  ? 'warn'
+                  : copyPreview.overContractCount > 0
+                    ? 'warn'
+                    : 'ok'
+              } shift-preview-box`}
+              aria-live="polite"
+            >
+              <div className="shift-preview-body">
+                <div className="shift-preview-header">
+                  <span className="shift-preview-title-wrap">
+                    {copyPreview.skippedCount > 0 || copyPreview.overContractCount > 0 ? (
+                      <AlertTriangle size={14} aria-hidden="true" />
+                    ) : (
+                      <CheckCircle2 size={14} aria-hidden="true" />
+                    )}
+                    <span>Anteprima pre-copia</span>
+                  </span>
+                  <span className="shift-preview-metrics mono tabular">
+                    {copyPreview.sourceCount} trovati · {copyPreview.copyableCount} da copiare
+                    {copyPreview.skippedCount > 0 ? ` · ${copyPreview.skippedCount} conflitti` : ''}
+                    {copyPreview.overContractCount > 0
+                      ? ` · ${copyPreview.overContractCount} extra`
+                      : ''}
+                  </span>
+                </div>
+
+                {copyPreview.skippedItems.length > 0 ? (
+                  <ul className="shift-preview-list">
+                    {copyPreview.skippedItems.slice(0, 5).map((item, idx) => (
+                      <li key={`${item.employeeId}-${item.startsAt}-${idx}`}>
+                        <strong>{item.employeeName}</strong>{' '}
+                        <span className="mono tabular">
+                          {formatIsoDateShort(formatRomeDateKey(item.startsAt))}{' '}
+                          {formatRomeTime(item.startsAt)}
+                        </span>
+                        : {item.reason}
+                      </li>
+                    ))}
+                    {copyPreview.skippedItems.length > 5 ? (
+                      <li style={{ color: 'var(--text-secondary)' }}>
+                        Altri {copyPreview.skippedItems.length - 5} conflitti previsti (verifica
+                        finale su PostgreSQL).
+                      </li>
+                    ) : null}
+                  </ul>
+                ) : (
+                  <div className="shift-preview-ok-note">
+                    {copyPreview.overContractCount > 0
+                      ? 'Nessun conflitto bloccante previsto; alcuni turni portano oltre le ore contrattuali.'
+                      : 'Tutti i turni risultano copiabili senza conflitti rispetto ai dati caricati.'}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </Modal>
 
       <Modal
         isOpen={copyReport !== null}
@@ -867,10 +1043,15 @@ export function ManagerPlannerView({
                     }}
                   >
                     <div style={{ fontWeight: 600 }}>
-                      {item.employeeName} · {formatIsoDateShort(formatRomeDateKey(item.startsAt))}{' '}
-                      {formatRomeTime(item.startsAt)}
+                      {item.employeeName} ·{' '}
+                      <span className="mono tabular">
+                        {formatIsoDateShort(formatRomeDateKey(item.startsAt))}{' '}
+                        {formatRomeTime(item.startsAt)}
+                      </span>
                     </div>
-                    <div style={{ color: 'var(--text-secondary)', marginTop: 2 }}>{item.reason}</div>
+                    <div style={{ color: 'var(--text-secondary)', marginTop: 2 }}>
+                      {normalizeCopySkipReason(item.reason)}
+                    </div>
                   </div>
                 ))}
               </div>

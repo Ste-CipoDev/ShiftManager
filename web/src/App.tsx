@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { Calendar, CalendarRange, Inbox, Users } from 'lucide-react';
 import { useAuth } from './hooks/useAuth';
 import { useRefreshSignals } from './hooks/useRefreshSignals';
@@ -8,14 +8,29 @@ import { listAllProfilesForManager } from './services/team';
 import { listUnavailabilities } from './services/unavailabilities';
 import { AppShell, type NavItem } from './components/AppShell';
 import { AlertBanner, LoadingSkeleton, PullToRefreshIndicator } from './components/ui';
-import { AuthView } from './views/AuthView';
-import { EmployeeHomeView } from './views/EmployeeHomeView';
-import { EmployeeRequestsView } from './views/EmployeeRequestsView';
-import { EmployeeTeamScheduleView } from './views/EmployeeTeamScheduleView';
-import { ManagerPlannerView } from './views/ManagerPlannerView';
-import { ManagerRequestsView } from './views/ManagerRequestsView';
-import { ManagerTeamView } from './views/ManagerTeamView';
-import { PendingAccountView } from './views/PendingAccountView';
+
+const AuthView = lazy(() => import('./views/AuthView').then((m) => ({ default: m.AuthView })));
+const EmployeeHomeView = lazy(() =>
+  import('./views/EmployeeHomeView').then((m) => ({ default: m.EmployeeHomeView })),
+);
+const EmployeeRequestsView = lazy(() =>
+  import('./views/EmployeeRequestsView').then((m) => ({ default: m.EmployeeRequestsView })),
+);
+const EmployeeTeamScheduleView = lazy(() =>
+  import('./views/EmployeeTeamScheduleView').then((m) => ({ default: m.EmployeeTeamScheduleView })),
+);
+const ManagerPlannerView = lazy(() =>
+  import('./views/ManagerPlannerView').then((m) => ({ default: m.ManagerPlannerView })),
+);
+const ManagerRequestsView = lazy(() =>
+  import('./views/ManagerRequestsView').then((m) => ({ default: m.ManagerRequestsView })),
+);
+const ManagerTeamView = lazy(() =>
+  import('./views/ManagerTeamView').then((m) => ({ default: m.ManagerTeamView })),
+);
+const PendingAccountView = lazy(() =>
+  import('./views/PendingAccountView').then((m) => ({ default: m.PendingAccountView })),
+);
 
 type ManagerNavId = 'planner' | 'requests' | 'team';
 type EmployeeNavId = 'home' | 'team_schedule' | 'requests';
@@ -144,10 +159,20 @@ export function App() {
 
   if (state.status === 'unauthenticated' || state.status === 'recovery') {
     return (
-      <AuthView
-        recoveryMode={state.status === 'recovery'}
-        onSuccess={() => void refreshProfile()}
-      />
+      <Suspense
+        fallback={
+          <div className="auth-page">
+            <div className="auth-card">
+              <LoadingSkeleton rows={3} />
+            </div>
+          </div>
+        }
+      >
+        <AuthView
+          recoveryMode={state.status === 'recovery'}
+          onSuccess={() => void refreshProfile()}
+        />
+      </Suspense>
     );
   }
 
@@ -155,12 +180,22 @@ export function App() {
 
   if (!profile.isActive) {
     return (
-      <PendingAccountView
-        profile={profile}
-        busy={false}
-        onCheckAgain={() => void refreshProfile()}
-        onSignOut={() => void handleSignOut()}
-      />
+      <Suspense
+        fallback={
+          <div className="auth-page">
+            <div className="auth-card">
+              <LoadingSkeleton rows={3} />
+            </div>
+          </div>
+        }
+      >
+        <PendingAccountView
+          profile={profile}
+          busy={false}
+          onCheckAgain={() => void refreshProfile()}
+          onSignOut={() => void handleSignOut()}
+        />
+      </Suspense>
     );
   }
 
@@ -196,24 +231,26 @@ export function App() {
         onSignOut={() => void handleSignOut()}
       >
         <PullToRefreshIndicator pullDistance={pullDistance} pullReady={pullReady} />
-        {managerNav === 'planner' ? (
-          <ManagerPlannerView
-            currentUserId={profile.id}
-            refreshToken={refreshToken}
-            onMutated={() => void refreshBadges()}
-          />
-        ) : managerNav === 'requests' ? (
-          <ManagerRequestsView
-            refreshToken={refreshToken}
-            onMutated={() => void refreshBadges()}
-          />
-        ) : (
-          <ManagerTeamView
-            currentUserId={profile.id}
-            refreshToken={refreshToken}
-            onMutated={() => void refreshBadges()}
-          />
-        )}
+        <Suspense fallback={<LoadingSkeleton rows={4} />}>
+          {managerNav === 'planner' ? (
+            <ManagerPlannerView
+              currentUserId={profile.id}
+              refreshToken={refreshToken}
+              onMutated={() => void refreshBadges()}
+            />
+          ) : managerNav === 'requests' ? (
+            <ManagerRequestsView
+              refreshToken={refreshToken}
+              onMutated={() => void refreshBadges()}
+            />
+          ) : (
+            <ManagerTeamView
+              currentUserId={profile.id}
+              refreshToken={refreshToken}
+              onMutated={() => void refreshBadges()}
+            />
+          )}
+        </Suspense>
       </AppShell>
     );
   }
@@ -244,21 +281,27 @@ export function App() {
       onSignOut={() => void handleSignOut()}
     >
       <PullToRefreshIndicator pullDistance={pullDistance} pullReady={pullReady} />
-      {employeeNav === 'home' ? (
-        <EmployeeHomeView
-          profile={profile}
-          refreshToken={refreshToken}
-          onMutated={() => void refreshBadges()}
-        />
-      ) : employeeNav === 'team_schedule' ? (
-        <EmployeeTeamScheduleView currentUserId={profile.id} refreshToken={refreshToken} />
-      ) : (
-        <EmployeeRequestsView
-          profile={profile}
-          refreshToken={refreshToken}
-          onMutated={() => void refreshBadges()}
-        />
-      )}
+      <Suspense fallback={<LoadingSkeleton rows={4} />}>
+        {employeeNav === 'home' ? (
+          <EmployeeHomeView
+            profile={profile}
+            refreshToken={refreshToken}
+            onMutated={() => void refreshBadges()}
+          />
+        ) : employeeNav === 'team_schedule' ? (
+          <EmployeeTeamScheduleView
+            currentUserId={profile.id}
+            currentDepartmentId={profile.departmentId}
+            refreshToken={refreshToken}
+          />
+        ) : (
+          <EmployeeRequestsView
+            profile={profile}
+            refreshToken={refreshToken}
+            onMutated={() => void refreshBadges()}
+          />
+        )}
+      </Suspense>
     </AppShell>
   );
 }
