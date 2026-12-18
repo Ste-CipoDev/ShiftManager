@@ -14,16 +14,23 @@ Supabase Cloud (PostgreSQL 17 · RLS · Trigger · RPC SECURITY INVOKER)
 ## Funzionalità principali
 
 ### Ruolo Manager (`app_role = 'manager'`)
-- **Pianificazione settimanale (ISO Lunedì–Domenica, `Europe/Rome`):** matrice desktop `Dipendenti × 7 giorni` con colonna ore assegnate/contrattuali/massime e agenda giornaliera mobile.
-- **Inserimento rapido:** click diretto su cella per creare un turno precompilato, preset orari (`Mattina 08–16`, `Pomeriggio 14–22`, `Notte 22–06`, orario libero), ruolo operativo opzionale e **Copia settimana precedente** con report dei turni saltati per vincoli.
-- **Revisione richieste:** approvazione e rifiuto (`review_note` obbligatoria sul rifiuto) di ferie, permessi, indisponibilità e cambi turno già confermati dai colleghi.
-- **Team & Organizzazione:** attivazione nuovi account registrati (`in attesa`), gestione reparti e ruoli operativi, configurazione doppia soglia ore (`contract_weekly_hours` + `max_weekly_hours`) e disattivazione atomica (`deactivate_employee`) che rimuove i soli turni futuri preservando lo storico.
+- **Pianificazione settimanale (ISO Lunedì–Domenica, `Europe/Rome`):** matrice desktop `Dipendenti × 7 giorni` con colonna ore assegnate/contrattuali/massime, strip di copertura giornaliera, fasce orarie `M/P/N`, assenze approvate deduplicate, indicatori dei giorni scoperti (`plannerCoverage`) e agenda giornaliera mobile.
+- **Inserimento e verifica rapida:** click diretto su cella per creare un turno precompilato, preset orari (`Mattina 08–16`, `Pomeriggio 14–22`, `Notte 22–06`, orario libero), ruolo operativo opzionale e **anteprima live non bloccante** in `ShiftModal` su durata, monte ore, sovrapposizioni `[)`, riposo minimo e assenze/permessi (`shiftChecks`).
+- **Copia settimana precedente con anteprima:** modale on-demand che simula la copia da `weekMonday - 7` (DST-safe in `Europe/Rome`) e report finale dei turni saltati con motivazioni tradotte in italiano (`copyWeekChecks`).
+- **Stampa e consuntivo ore:** foglio di stile `@media print` in formato **A4 landscape** ad alto contrasto chiaro ed **export CSV** (`;`, UTF-8 con BOM, CRLF) protetto contro CSV Formula Injection (`csvExport`).
+- **Revisione richieste e storico filtrabile:** approvazione e rifiuto (`review_note` obbligatoria sul rifiuto) di ferie, permessi, indisponibilità e cambi turno con **anteprima bilaterale non bloccante** (`managerReviewChecks`); tab *Storico* ricercabile per collaboratore, tipo o nota e filtrabile per esito e categoria (`requestHistory`).
+- **Team & Organizzazione:** attivazione account (`in attesa`), gestione sicura di reparti e ruoli operativi con anteprima degli impatti `ON DELETE SET NULL` (`teamManagement`), badge d'uso, ricerca e filtro reparto, card mobile `< 768px`, doppia soglia ore (`contract_weekly_hours` + `max_weekly_hours`) e disattivazione atomica (`deactivate_employee`).
 
 ### Ruolo Dipendente (`app_role = 'employee'`)
-- **I miei turni (mobile-first):** prossimo turno in programma, conteggio ore settimanali, agenda personale e riepilogo degli ultimi esiti con eventuale motivazione del Manager.
-- **Pianificazione team:** vista di reparto e copertura settimanale in sola lettura (privacy garantita: nessuna esposizione di email o soglie contrattuali dei colleghi).
-- **Ferie, permessi e indisponibilità:** ferie e indisponibilità a giornate intere (`DATE`); permessi su giornata singola anche con **fascia oraria opzionale** (`TIME`); modifica e annullamento su richieste `pending`.
-- **Cambi turno a 2 step e bacheca aperta:** proposta di scambio 1:1 o cessione mirata (`pending_colleague` → risposta collega → `pending_manager` → approvazione Manager) oppure pubblicazione in bacheca `open` (*Mi propongo*).
+- **I miei turni (mobile-first):** prossimo turno in programma, conteggio ore settimanali, agenda personale, **export calendario `.ics`** conforme a RFC 5545 (`icsExport`) e riepilogo degli ultimi esiti con eventuale motivazione del Manager.
+- **Pianificazione team:** vista di reparto e copertura settimanale in sola lettura ottimizzata mobile (toggle rapido *Il mio reparto*, micro-contatori `{n}t` con evidenza personale, riepilogo giornaliero; privacy garantita senza esposizione di email o soglie contrattuali dei colleghi).
+- **Ferie, permessi e indisponibilità:** ferie e indisponibilità a giornate intere (`DATE`); permessi su giornata singola anche con **fascia oraria opzionale** (`TIME`); modifica/annullamento su richieste `pending` e **anteprima live non bloccante** su sovrapposizioni e turni nel periodo (`unavailabilityChecks`).
+- **Cambi turno a 2 step e bacheca aperta:** proposta di scambio 1:1 o cessione mirata (`pending_colleague` → risposta collega → `pending_manager` → approvazione Manager), pubblicazione in bacheca `open` (*Mi propongo*) e pre-verifica live di compatibilità e impatto ore (`swapChecks`).
+
+### Esperienza comune, Accessibilità e Account
+- **Modale *Il mio account*:** modifica di `full_name` (sotto RLS e trigger di guardia) e cambio password sia per Manager sia per Dipendenti (`AccountModal`).
+- **Autenticazione ergonomica:** toggle accessibile mostra/nascondi password (`Eye`/`EyeOff`) e conferma password obbligatoria nei flussi di registrazione e recupero (`AuthView`).
+- **Hardening WCAG 2.1 AA:** focus trap e ripristino focus sulle modali, protezione `closeDisabled` durante le operazioni asincrone, navigazione da tastiera roving `tabIndex` sulla `.day-strip`, Skip Link `#main-content` e label `.sr-only` (`a11y`).
 
 ---
 
@@ -52,15 +59,20 @@ ShiftManager/
 │   └── verify.sql                  # Suite di 10 test invarianti + RLS in transazione ROLLBACK
 ├── web/
 │   ├── src/
-│   │   ├── lib/                    # env, supabase (timeout+AbortSignal), validation, errors, dates, Result
+│   │   ├── lib/                    # Infrastructure (env, supabase, validation, errors, dates, result),
+│   │   │                           # pre-check puri (shiftChecks, swapChecks, managerReviewChecks,
+│   │   │                           # unavailabilityChecks, copyWeekChecks, plannerCoverage,
+│   │   │                           # teamManagement, requestHistory), utility (a11y, icsExport, csvExport)
+│   │   │                           # e test unitari Vitest 5 (`*.test.ts`, `__tests__/`)
 │   │   ├── services/               # Accesso dati tipizzato (auth, team, shifts, unavailabilities, swaps)
 │   │   ├── hooks/                  # useAuth, useRefreshSignals (visibilitychange + pull-to-refresh)
-│   │   ├── components/             # Design System Obsidian Ops + modali operative
-│   │   └── views/                  # Viste Manager, Dipendente, Auth e Account in attesa
+│   │   ├── components/             # Design System Obsidian Ops, AccountModal, preview card e modali WCAG 2.1 AA
+│   │   └── views/                  # Viste lazy-loaded Manager, Dipendente, Auth e Account in attesa
+│   ├── vite.config.ts              # Code-splitting con manualChunks (supabase, react, icons)
 │   ├── .env.example                # Variabili pubbliche richieste
 │   └── vercel.json                 # Rewrite SPA + header di sicurezza HTTP (CSP, HSTS, X-Frame-Options)
 ├── scripts/
-│   └── verify-web.ps1              # Build, typecheck e test Vitest in %TEMP% fuori da OneDrive
+│   └── verify-web.ps1              # Installazione, typecheck, test Vitest 5 e build in %TEMP% fuori da OneDrive
 ├── docs/
 │   └── ARCHITECTURE.md             # Approfondimento decisionale e tecnico per corsi/talk
 ├── AGENTS.md                       # Regole operative e igiene OneDrive

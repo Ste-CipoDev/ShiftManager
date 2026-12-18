@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RotateCcw } from 'lucide-react';
 import {
   addDaysIso,
   formatIsoDateShort,
@@ -12,6 +13,15 @@ import {
   evaluateManagerUnavailabilityReview,
   type DateIsoRange,
 } from '../lib/managerReviewChecks';
+import {
+  DEFAULT_HISTORY_FILTERS,
+  filterHistorySwaps,
+  filterHistoryUnavailabilities,
+  hasActiveHistoryFilters,
+  type HistoryCategoryFilter,
+  type HistoryFilters,
+  type HistoryStatusFilter,
+} from '../lib/requestHistory';
 import { listShiftsByIds, listShiftsForEmployeesInRange } from '../services/shifts';
 import { listShiftSwapRequests, reviewShiftSwap } from '../services/swaps';
 import { listAllProfilesForManager, listDepartments } from '../services/team';
@@ -42,6 +52,27 @@ type ReviewTarget =
       readonly decision: 'approved' | 'rejected';
     };
 
+function parseHistoryStatusFilter(value: string): HistoryStatusFilter {
+  switch (value) {
+    case 'approved':
+    case 'rejected':
+    case 'cancelled':
+      return value;
+    default:
+      return 'all';
+  }
+}
+
+function parseHistoryCategoryFilter(value: string): HistoryCategoryFilter {
+  switch (value) {
+    case 'swaps':
+    case 'unavailabilities':
+      return value;
+    default:
+      return 'all';
+  }
+}
+
 export function ManagerRequestsView({
   refreshToken,
   onMutated,
@@ -50,6 +81,7 @@ export function ManagerRequestsView({
   onMutated: () => void;
 }) {
   const [tab, setTab] = useState<'pending' | 'history'>('pending');
+  const [historyFilters, setHistoryFilters] = useState<HistoryFilters>(DEFAULT_HISTORY_FILTERS);
   const [profiles, setProfiles] = useState<readonly Profile[]>([]);
   const [departments, setDepartments] = useState<readonly Department[]>([]);
   const [unavailabilities, setUnavailabilities] = useState<readonly Unavailability[]>([]);
@@ -233,15 +265,36 @@ export function ManagerRequestsView({
   };
 
   const pendingUnavails = unavailabilities.filter((u) => u.status === 'pending');
-  const historyUnavails = unavailabilities.filter((u) => u.status !== 'pending');
+  const historyUnavails = useMemo(
+    () => unavailabilities.filter((u) => u.status !== 'pending'),
+    [unavailabilities],
+  );
 
   const pendingManagerSwaps = swaps.filter((s) => s.status === 'pending_manager');
   const waitingColleagueCount = swaps.filter(
     (s) => s.status === 'pending_colleague' || s.status === 'open',
   ).length;
-  const historySwaps = swaps.filter(
-    (s) => s.status !== 'pending_manager' && s.status !== 'pending_colleague' && s.status !== 'open',
+  const historySwaps = useMemo(
+    () =>
+      swaps.filter(
+        (s) =>
+          s.status !== 'pending_manager' && s.status !== 'pending_colleague' && s.status !== 'open',
+      ),
+    [swaps],
   );
+
+  const filteredHistorySwaps = useMemo(
+    () => filterHistorySwaps(historySwaps, profilesById, historyFilters),
+    [historySwaps, profilesById, historyFilters],
+  );
+  const filteredHistoryUnavails = useMemo(
+    () => filterHistoryUnavailabilities(historyUnavails, profilesById, historyFilters),
+    [historyUnavails, profilesById, historyFilters],
+  );
+  const totalHistoryCount = historySwaps.length + historyUnavails.length;
+  const filteredHistoryCount = filteredHistorySwaps.length + filteredHistoryUnavails.length;
+  const historyFiltersActive = hasActiveHistoryFilters(historyFilters);
+  const resetHistoryFilters = () => setHistoryFilters(DEFAULT_HISTORY_FILTERS);
 
   const handleConfirmReview = async (reviewNote: string | null) => {
     if (!reviewTarget) return;
@@ -501,74 +554,184 @@ export function ManagerRequestsView({
         </div>
       ) : (
         <div className="list-stack">
-          <section className="panel">
-            <div className="panel-header">
-              <h2 className="section-title">Storico cambi turno ({historySwaps.length})</h2>
-            </div>
-            <div className="panel-body">
-              {historySwaps.length === 0 ? (
-                <EmptyState title="Nessuno storico" description="Non ci sono cambi turno conclusi." />
-              ) : (
-                <div className="list-stack">
-                  {historySwaps.map((sw) => (
-                    <div key={sw.id} className="item-card">
-                      <div className="item-card-row">
-                        <div>
-                          <strong>
-                            {nameOf(sw.requesterId)} → {nameOf(sw.targetEmployeeId)}
-                          </strong>
-                          <div className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                            {formatShiftRef(sw.shiftId)}
-                            {sw.targetShiftId ? ` ↔ ${formatShiftRef(sw.targetShiftId)}` : ''}
-                          </div>
-                          {sw.reviewNote ? (
-                            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
-                              Esito: {sw.reviewNote}
-                            </div>
-                          ) : null}
-                        </div>
-                        {renderStatusBadge(sw.status)}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </section>
+          {totalHistoryCount > 0 ? (
+            <section className="panel" aria-label="Filtri storico richieste">
+              <div className="team-filters" style={{ borderBottom: 0 }}>
+                <input
+                  type="search"
+                  className="input team-filter-search"
+                  aria-label="Cerca nello storico per collaboratore, tipo o nota"
+                  placeholder="Cerca collaboratore, tipo o nota..."
+                  value={historyFilters.searchQuery}
+                  onChange={(e) =>
+                    setHistoryFilters((prev) => ({ ...prev, searchQuery: e.target.value }))
+                  }
+                />
+                <select
+                  className="select team-filter-dept"
+                  aria-label="Filtra storico per esito"
+                  value={historyFilters.status}
+                  onChange={(e) =>
+                    setHistoryFilters((prev) => ({
+                      ...prev,
+                      status: parseHistoryStatusFilter(e.target.value),
+                    }))
+                  }
+                >
+                  <option value="all">Tutti gli esiti</option>
+                  <option value="approved">Approvate</option>
+                  <option value="rejected">Rifiutate</option>
+                  <option value="cancelled">Annullate</option>
+                </select>
+                <select
+                  className="select team-filter-dept"
+                  aria-label="Filtra storico per categoria"
+                  value={historyFilters.category}
+                  onChange={(e) =>
+                    setHistoryFilters((prev) => ({
+                      ...prev,
+                      category: parseHistoryCategoryFilter(e.target.value),
+                    }))
+                  }
+                >
+                  <option value="all">Tutte le categorie</option>
+                  <option value="swaps">Solo cambi turno</option>
+                  <option value="unavailabilities">Solo assenze e permessi</option>
+                </select>
+                {historyFiltersActive ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={resetHistoryFilters}
+                  >
+                    <RotateCcw size={13} aria-hidden="true" />
+                    <span>Reimposta</span>
+                  </button>
+                ) : null}
+              </div>
+            </section>
+          ) : null}
 
-          <section className="panel">
-            <div className="panel-header">
-              <h2 className="section-title">Storico assenze e permessi ({historyUnavails.length})</h2>
-            </div>
-            <div className="panel-body">
-              {historyUnavails.length === 0 ? (
-                <EmptyState title="Nessuno storico" description="Non ci sono assenze già revisionate." />
-              ) : (
-                <div className="list-stack">
-                  {historyUnavails.map((u) => (
-                    <div key={u.id} className="item-card">
-                      <div className="item-card-row">
-                        <div>
-                          <strong>{nameOf(u.employeeId)}</strong> · {u.kind}
-                          <div className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                            {formatIsoDateShort(u.startDate)}
-                            {u.endDate !== u.startDate ? ` – ${formatIsoDateShort(u.endDate)}` : ''}
-                            {u.startTime && u.endTime ? ` (${u.startTime}–${u.endTime})` : ''}
-                          </div>
-                          {u.reviewNote ? (
-                            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
-                              Nota revisione: {u.reviewNote}
+          {totalHistoryCount > 0 && filteredHistoryCount === 0 ? (
+            <section className="panel">
+              <div className="panel-body">
+                <EmptyState
+                  title="Nessuna richiesta trovata"
+                  description="Nessuna richiesta storica corrisponde ai filtri selezionati."
+                  action={
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={resetHistoryFilters}
+                    >
+                      Reimposta filtri
+                    </button>
+                  }
+                />
+              </div>
+            </section>
+          ) : (
+            <>
+              {historyFilters.category !== 'unavailabilities' ? (
+                <section className="panel">
+                  <div className="panel-header">
+                    <h2 className="section-title">
+                      Storico cambi turno (
+                      {historyFiltersActive
+                        ? `${filteredHistorySwaps.length} su ${historySwaps.length}`
+                        : historySwaps.length}
+                      )
+                    </h2>
+                  </div>
+                  <div className="panel-body">
+                    {filteredHistorySwaps.length === 0 ? (
+                      <EmptyState
+                        title="Nessuno storico"
+                        description={
+                          historySwaps.length === 0
+                            ? 'Non ci sono cambi turno conclusi.'
+                            : 'Nessun cambio turno corrisponde ai filtri selezionati.'
+                        }
+                      />
+                    ) : (
+                      <div className="list-stack">
+                        {filteredHistorySwaps.map((sw) => (
+                          <div key={sw.id} className="item-card">
+                            <div className="item-card-row">
+                              <div>
+                                <strong>
+                                  {nameOf(sw.requesterId)} → {nameOf(sw.targetEmployeeId)}
+                                </strong>
+                                <div className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                                  {formatShiftRef(sw.shiftId)}
+                                  {sw.targetShiftId ? ` ↔ ${formatShiftRef(sw.targetShiftId)}` : ''}
+                                </div>
+                                {sw.reviewNote ? (
+                                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
+                                    Esito: {sw.reviewNote}
+                                  </div>
+                                ) : null}
+                              </div>
+                              {renderStatusBadge(sw.status)}
                             </div>
-                          ) : null}
-                        </div>
-                        {renderStatusBadge(u.status)}
+                          </div>
+                        ))}
                       </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </section>
+                    )}
+                  </div>
+                </section>
+              ) : null}
+
+              {historyFilters.category !== 'swaps' ? (
+                <section className="panel">
+                  <div className="panel-header">
+                    <h2 className="section-title">
+                      Storico assenze e permessi (
+                      {historyFiltersActive
+                        ? `${filteredHistoryUnavails.length} su ${historyUnavails.length}`
+                        : historyUnavails.length}
+                      )
+                    </h2>
+                  </div>
+                  <div className="panel-body">
+                    {filteredHistoryUnavails.length === 0 ? (
+                      <EmptyState
+                        title="Nessuno storico"
+                        description={
+                          historyUnavails.length === 0
+                            ? 'Non ci sono assenze già revisionate.'
+                            : 'Nessuna assenza o permesso corrisponde ai filtri selezionati.'
+                        }
+                      />
+                    ) : (
+                      <div className="list-stack">
+                        {filteredHistoryUnavails.map((u) => (
+                          <div key={u.id} className="item-card">
+                            <div className="item-card-row">
+                              <div>
+                                <strong>{nameOf(u.employeeId)}</strong> · {u.kind}
+                                <div className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                                  {formatIsoDateShort(u.startDate)}
+                                  {u.endDate !== u.startDate ? ` – ${formatIsoDateShort(u.endDate)}` : ''}
+                                  {u.startTime && u.endTime ? ` (${u.startTime}–${u.endTime})` : ''}
+                                </div>
+                                {u.reviewNote ? (
+                                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
+                                    Nota revisione: {u.reviewNote}
+                                  </div>
+                                ) : null}
+                              </div>
+                              {renderStatusBadge(u.status)}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </section>
+              ) : null}
+            </>
+          )}
         </div>
       )}
 
